@@ -72,42 +72,9 @@ For the best development experience with inline error highlighting in VS Code:
        "typescript",
        "typescriptreact",
        "cds"
-     ],
-     "eslint.probe": [
-       "javascript",
-       "javascriptreact",
-       "typescript",
-       "typescriptreact",
-       "cds"
-     ],
-     "eslint.options": {
-       "extensions": [".js", ".jsx", ".ts", ".tsx", ".cds"]
-     }
+     ]
    }
    ```
-
-3. **Restart VS Code** to ensure the settings take effect.
-
-Now, CDS files will show inline errors and warnings directly in the editor!
-
-### Command Line Usage
-
-You can also run the linter from the command line:
-
-```bash
-npx eslint "**/*.cds"
-```
-
-Or add to your `package.json` scripts:
-
-```json
-{
-  "scripts": {
-    "lint": "eslint \"**/*.cds\"",
-    "lint:fix": "eslint \"**/*.cds\" --fix"
-  }
-}
-```
 
 ## Rules
 
