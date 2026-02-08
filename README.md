@@ -10,32 +10,44 @@ npm install --save-dev @cbs-consulting/cds-eslint eslint
 
 ## Usage
 
-### Configuration
+### Configuration (ESLint 9+ Flat Config)
 
-Create or update your `.eslintrc.json` (or `.eslintrc.js`) in your project root:
+Create an `eslint.config.js` in your project root:
 
-```json
-{
-  "extends": ["plugin:@cbs-consulting/cds-eslint/recommended"],
-  "plugins": ["@cbs-consulting/cds-eslint"]
-}
+```javascript
+const cdsLint = require("@cbs-consulting/cds-eslint");
+
+module.exports = [
+  // Simply use the recommended config - it includes parser and all settings
+  cdsLint.configs.recommended,
+  
+  // ...your other configs
+];
 ```
 
-Or configure manually:
+That's it! The plugin handles the CDS parser internally.
 
-```json
-{
-  "plugins": ["@cbs-consulting/cds-eslint"],
-  "overrides": [
-    {
-      "files": ["*.cds"],
-      "processor": "@cbs-consulting/cds-eslint/.cds",
-      "rules": {
-        "@cbs-consulting/cds-eslint/group-by-matches-keys": "error"
-      }
-    }
-  ]
-}
+### Custom Configuration
+
+If you want to customize the rules:
+
+```javascript
+const cdsLint = require("@cbs-consulting/cds-eslint");
+
+module.exports = [
+  {
+    files: ["**/*.cds"],
+    languageOptions: {
+      parser: cdsLint.parsers.cds,
+    },
+    plugins: {
+      "@cbs-consulting/cds-eslint": cdsLint,
+    },
+    rules: {
+      "@cbs-consulting/cds-eslint/group-by-matches-keys": "warn", // or "error"
+    },
+  },
+];
 ```
 
 ### VS Code Integration

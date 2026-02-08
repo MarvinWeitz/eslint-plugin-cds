@@ -1,5 +1,6 @@
 import groupByMatchesKeys from "./rules/group-by-matches-keys";
 import cdsProcessor from "./processors/cds";
+import cdsParser from "./parsers/cds";
 
 /**
  * ESLint Plugin for CDS files
@@ -22,31 +23,39 @@ const plugin = {
     ".cds": cdsProcessor,
   },
 
+  // Parsers
+  parsers: {
+    cds: cdsParser,
+  },
+
   // Recommended configuration
-  configs: {
-    recommended: {
-      plugins: ["@cbs-consulting/cds-eslint"],
-      overrides: [
-        {
-          files: ["*.cds"],
-          processor: "@cbs-consulting/cds-eslint/.cds",
-          rules: {
-            "@cbs-consulting/cds-eslint/group-by-matches-keys": "error",
-          },
-        },
-      ],
+  configs: {},
+};
+
+// Add configs after plugin is defined to avoid circular reference
+plugin.configs = {
+  recommended: {
+    plugins: {
+      "@cbs-consulting/cds-eslint": plugin,
     },
-    all: {
-      plugins: ["@cbs-consulting/cds-eslint"],
-      overrides: [
-        {
-          files: ["*.cds"],
-          processor: "@cbs-consulting/cds-eslint/.cds",
-          rules: {
-            "@cbs-consulting/cds-eslint/group-by-matches-keys": "error",
-          },
-        },
-      ],
+    files: ["**/*.cds"],
+    languageOptions: {
+      parser: cdsParser,
+    },
+    rules: {
+      "@cbs-consulting/cds-eslint/group-by-matches-keys": "error",
+    },
+  },
+  all: {
+    plugins: {
+      "@cbs-consulting/cds-eslint": plugin,
+    },
+    files: ["**/*.cds"],
+    languageOptions: {
+      parser: cdsParser,
+    },
+    rules: {
+      "@cbs-consulting/cds-eslint/group-by-matches-keys": "error",
     },
   },
 };
