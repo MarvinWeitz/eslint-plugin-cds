@@ -12,15 +12,23 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "clean": "rm -rf lib",
-    "prepublishOnly": "npm run clean && npm run build"
+    "prepublishOnly": "npm run clean && npm run build",
+    "commit": "git add . && npx cz"
   },
   "dependencies": {
     "@sap/cds": "^8.0.0"
   },
   "devDependencies": {
+    "@commitlint/cli": "^19.0.0",
+    "@commitlint/config-conventional": "^19.0.0",
+    "@semantic-release/changelog": "^6.0.3",
+    "@semantic-release/git": "^10.0.1",
     "@types/eslint": "^9.6.1",
     "@types/node": "^20.10.5",
+    "commitizen": "^4.3.0",
+    "cz-conventional-changelog": "^3.3.0",
     "eslint": "^9.39.2",
+    "semantic-release": "^23.0.0",
     "typescript": "^5.3.3",
     "vitest": "^2.1.8"
   },
