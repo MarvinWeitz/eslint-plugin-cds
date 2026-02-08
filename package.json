@@ -1,0 +1,36 @@
+{
+  "name": "@cbs-consulting/cds-eslint",
+  "version": "1.0.0",
+  "description": "ESLint plugin for CDS (Core Data Services) files with custom linting rules",
+  "main": "lib/index.js",
+  "files": [
+    "lib"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc --watch",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "clean": "rm -rf lib",
+    "prepublishOnly": "npm run clean && npm run build"
+  },
+  "dependencies": {
+    "@sap/cds": "^8.0.0"
+  },
+  "devDependencies": {
+    "@types/eslint": "^9.6.1",
+    "@types/node": "^20.10.5",
+    "eslint": "^9.39.2",
+    "typescript": "^5.3.3",
+    "vitest": "^2.1.8"
+  },
+  "peerDependencies": {
+    "eslint": ">=9.0.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
