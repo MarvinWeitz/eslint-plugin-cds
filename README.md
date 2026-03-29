@@ -78,6 +78,30 @@ For the best development experience with inline error highlighting in VS Code:
 
 ## Rules
 
+### `assert-unique-not-null`
+
+Ensures that every field referenced by `@assert.unique` constraints is declared as `NOT NULL` (or is a key).
+
+**Examples of incorrect code:**
+
+```cds
+@assert.unique.byCode: [ code ] // ❌ nullable field in unique constraint
+entity BadAssertUnique {
+  key ID   : UUID;
+      code : String(20); // ❌ nullable
+};
+```
+
+**Examples of correct code:**
+
+```cds
+@assert.unique.byCode: [ code ]
+entity GoodAssertUnique {
+  key ID   : UUID;
+      code : String(20) not null;
+};
+```
+
 ### `group-by-matches-keys`
 
 Ensures that GROUP BY clauses in CDS views match key columns exactly.

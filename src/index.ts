@@ -1,4 +1,5 @@
 import groupByMatchesKeys from "./rules/group-by-matches-keys";
+import assertUniqueNotNull from "./rules/assert-unique-not-null";
 import cdsProcessor from "./processors/cds";
 import cdsParser from "./parsers/cds";
 
@@ -16,6 +17,7 @@ const plugin = {
   // Rules
   rules: {
     "group-by-matches-keys": groupByMatchesKeys,
+    "assert-unique-not-null": assertUniqueNotNull,
   },
 
   // Processors for different file types
@@ -44,6 +46,7 @@ plugin.configs = {
     },
     rules: {
       "@cbs-consulting/cds-eslint/group-by-matches-keys": "error",
+      "@cbs-consulting/cds-eslint/assert-unique-not-null": "error",
     },
   },
   all: {
@@ -56,6 +59,7 @@ plugin.configs = {
     },
     rules: {
       "@cbs-consulting/cds-eslint/group-by-matches-keys": "error",
+      "@cbs-consulting/cds-eslint/assert-unique-not-null": "error",
     },
   },
 };
