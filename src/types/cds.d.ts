@@ -1,44 +1,71 @@
-// Type definitions for CDS
-export interface CSN {
-  definitions?: Record<string, Definition>;
-  [key: string]: any;
+// The parts of a parsed CSN model (flavor "parsed") that the rules read.
+
+export interface Location {
+  file?: string;
+  line?: number;
+  col?: number;
+  endLine?: number;
+  endCol?: number;
 }
 
-interface Definition {
+export interface CSN {
+  definitions?: Record<string, Definition>;
+  extensions?: Extension[];
+}
+
+export interface Definition {
   kind?: string;
   query?: Query;
   elements?: Record<string, Element>;
-  [key: string]: any;
+  $location?: Location;
+  [annotation: `@${string}`]: unknown;
 }
 
-interface Query {
-  SELECT?: SelectClause;
-  [key: string]: any;
+export interface Extension {
+  annotate?: string;
+  extend?: string;
+  elements?: Record<string, Element>;
+  $location?: Location;
+  [annotation: `@${string}`]: unknown;
 }
 
-interface SelectClause {
-  from?: any;
-  columns?: Column[];
-  groupBy?: GroupByItem[];
-  [key: string]: any;
+export interface Query {
+  SELECT?: Select;
+  SET?: { op?: string; args?: Query[] };
 }
 
-export interface Column {
-  ref?: string | string[];
+export interface Select {
+  from?: Source;
+  columns?: (Column | "*")[];
+  groupBy?: Expression[];
+  $location?: Location;
+}
+
+export interface Source {
+  ref?: (string | { id: string })[];
+  as?: string;
+  join?: string;
+  args?: Source[];
+  SELECT?: Select;
+}
+
+export interface Expression {
+  ref?: (string | { id: string })[];
+  func?: string;
+  args?: Expression[];
+  xpr?: unknown[];
+  val?: unknown;
+  $location?: Location;
+}
+
+export interface Column extends Expression {
   as?: string;
   key?: boolean;
-  func?: string;
-  args?: any[];
-  [key: string]: any;
 }
 
-interface GroupByItem {
-  ref?: string | string[];
-  [key: string]: any;
-}
-
-interface Element {
-  type?: string;
+export interface Element {
   key?: boolean;
-  [key: string]: any;
+  notNull?: boolean;
+  type?: unknown;
+  $location?: Location;
 }

@@ -1,0 +1,58 @@
+name: Bug report
+description: A rule reports a problem that isn't one, misses one, or the plugin does not run.
+labels: [bug]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the problem and what you expected to happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: cds
+    attributes:
+      label: CDS
+      description: The smallest CDS snippet that shows the problem. Remove customer names if needed.
+      render: cds
+    validations:
+      required: true
+  - type: dropdown
+    id: rule
+    attributes:
+      label: Rule
+      multiple: true
+      options:
+        - group-by-matches-keys
+        - assert-unique-not-null
+        - Parser (parsing errors, eslint-disable comments)
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versions
+      description: Versions of @cbs-consulting/eslint-plugin-cds, eslint and @sap/cds (`npm ls @cbs-consulting/eslint-plugin-cds eslint @sap/cds`).
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Operating system, Node.js version, and the editor or CI platform if it fails there.
+      placeholder: Windows 11, Node 22.12, VS Code
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: ESLint config
+      description: Your `eslint.config.js`, or the part that sets up this plugin.
+      render: js
+  - type: textarea
+    id: logs
+    attributes:
+      label: Output
+      description: The output of `npx eslint <file>`. It is formatted as code automatically.
+      render: shell

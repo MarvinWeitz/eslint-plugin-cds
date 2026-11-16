@@ -1,67 +1,39 @@
-import groupByMatchesKeys from "./rules/group-by-matches-keys";
+import type { Linter, Rule } from "eslint";
 import assertUniqueNotNull from "./rules/assert-unique-not-null";
-import cdsProcessor from "./processors/cds";
+import groupByMatchesKeys from "./rules/group-by-matches-keys";
 import cdsParser from "./parsers/cds";
 
-/**
- * ESLint Plugin for CDS files
- * @cbs-consulting/cds-eslint
- */
+const { name, version } = require("../package.json") as { name: string; version: string };
+
+const PREFIX = "@cbs-consulting/cds";
+
+const rules: Record<string, Rule.RuleModule> = {
+  "assert-unique-not-null": assertUniqueNotNull,
+  "group-by-matches-keys": groupByMatchesKeys,
+};
+
 const plugin = {
-  // Plugin metadata
-  meta: {
-    name: "@cbs-consulting/cds-eslint",
-    version: "1.0.0",
-  },
-
-  // Rules
-  rules: {
-    "group-by-matches-keys": groupByMatchesKeys,
-    "assert-unique-not-null": assertUniqueNotNull,
-  },
-
-  // Processors for different file types
-  processors: {
-    ".cds": cdsProcessor,
-  },
-
-  // Parsers
-  parsers: {
-    cds: cdsParser,
-  },
-
-  // Recommended configuration
-  configs: {},
+  meta: { name, version },
+  rules,
+  parsers: { cds: cdsParser },
+  configs: {} as Record<"recommended" | "all", Linter.Config>,
 };
 
-// Add configs after plugin is defined to avoid circular reference
-plugin.configs = {
-  recommended: {
-    plugins: {
-      "@cbs-consulting/cds-eslint": plugin,
-    },
+/** Flat config for `.cds` files with the given rules set to "error". */
+function config(configName: string, ruleNames: string[]): Linter.Config {
+  return {
+    name: `${PREFIX}/${configName}`,
     files: ["**/*.cds"],
-    languageOptions: {
-      parser: cdsParser,
-    },
-    rules: {
-      "@cbs-consulting/cds-eslint/group-by-matches-keys": "error",
-      "@cbs-consulting/cds-eslint/assert-unique-not-null": "error",
-    },
-  },
-  all: {
-    plugins: {
-      "@cbs-consulting/cds-eslint": plugin,
-    },
-    files: ["**/*.cds"],
-    languageOptions: {
-      parser: cdsParser,
-    },
-    rules: {
-      "@cbs-consulting/cds-eslint/group-by-matches-keys": "error",
-      "@cbs-consulting/cds-eslint/assert-unique-not-null": "error",
-    },
-  },
-};
+    plugins: { [PREFIX]: plugin },
+    languageOptions: { parser: cdsParser },
+    rules: Object.fromEntries(ruleNames.map((rule) => [`${PREFIX}/${rule}`, "error"])),
+  };
+}
+
+plugin.configs.recommended = config(
+  "recommended",
+  Object.keys(rules).filter((rule) => rules[rule].meta?.docs?.recommended),
+);
+plugin.configs.all = config("all", Object.keys(rules));
 
 export = plugin;

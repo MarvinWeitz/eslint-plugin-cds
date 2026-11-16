@@ -1,222 +1,169 @@
-import { Rule } from "eslint";
-import { CSN, Column } from "../types/cds";
-import { findGroupByPosition, findColumnPosition } from "../utils/position";
+import type { AST, Rule, SourceCode } from "eslint";
+import type { Column, Expression, Query, Select } from "../types/cds";
+import { docsUrl, getCsn, refToString, toLoc } from "./utils";
+
+const AGGREGATES = new Set([
+  "avg",
+  "count",
+  "max",
+  "min",
+  "sum",
+  "string_agg",
+  "stddev",
+  "var",
+  "variance",
+  "median",
+]);
 
 /**
- * ESLint Rule: group-by-matches-keys
- *
- * Ensures that in CDS views with GROUP BY:
- * 1. All key columns are present in GROUP BY
- * 2. Only key columns are present in GROUP BY (no non-key fields)
- * 3. GROUP BY doesn't contain columns not defined as keys
+ * In a view with GROUP BY, the keys must be exactly the grouped columns. Otherwise the key is not
+ * unique (a grouped column is missing from the key) or the view doesn't group by its key.
  */
 const rule: Rule.RuleModule = {
   meta: {
     type: "problem",
     docs: {
-      description:
-        "Ensure GROUP BY clause matches key columns exactly in CDS views",
-      category: "Possible Errors",
+      description: "Require the GROUP BY of a CDS view to match its key columns",
       recommended: true,
+      url: docsUrl("group-by-matches-keys"),
     },
     messages: {
       missingKeyInGroupBy:
-        "Key column '{{keyCol}}' in entity '{{entityName}}' must be present in GROUP BY clause",
+        "Key '{{column}}' of '{{entity}}' is not in GROUP BY, so the key is not unique. Add it to GROUP BY.",
       nonKeyInGroupBy:
-        "Non-key column '{{groupByRef}}' in entity '{{entityName}}' should not be in GROUP BY clause. Only key columns are allowed.",
-      undefinedKeyInGroupBy:
-        "Column '{{groupByRef}}' in GROUP BY of entity '{{entityName}}' is not defined as a key in the SELECT",
+        "'{{column}}' is in GROUP BY of '{{entity}}' but not a key. Mark the column as key, or aggregate it and remove it from GROUP BY.",
+      unselectedInGroupBy:
+        "'{{column}}' is in GROUP BY of '{{entity}}' but not selected as a key. Select it as key, or remove it from GROUP BY.",
+      ungroupedColumn:
+        "'{{column}}' of '{{entity}}' is neither a key, aggregated, nor in GROUP BY. Mark it as key and group by it, or aggregate it.",
     },
-    schema: [], // No options
+    schema: [],
   },
 
-  create(context: Rule.RuleContext): Rule.RuleListener {
-    const filename = context.filename;
-
-    // Only process .cds files
-    if (!filename.endsWith(".cds")) {
-      return {};
-    }
-
-    //@sap/cds-compiler now let me use the correct API
+  create(context) {
+    const csn = getCsn(context);
+    if (!csn) return {};
     const sourceCode = context.sourceCode;
-    const text = sourceCode.getText();
-
-    let csn: CSN | null = null;
-    let parseError: Error | null = null;
-
-    // Use synchronous compilation (compiler supports this)
-    try {
-      const cdsCompiler = require("@sap/cds-compiler");
-      // compileSources expects an object: { '<filename>': '<source code>' }
-      const sources = { [filename]: text };
-      const result = cdsCompiler.compileSources(sources, {
-        flavor: "parsed",
-        docs: true,
-      });
-      csn = result as CSN;
-    } catch (error: any) {
-      parseError = error;
-    }
 
     return {
-      // Use Program node to run once per file
-      Program(node: any) {
-        if (parseError) {
-          context.report({
-            loc: { start: { line: 1, column: 0 }, end: { line: 1, column: 1 } },
-            message: `CDS parsing error: ${parseError.message}`,
-          });
-          return;
-        }
-
-        if (!csn || !csn.definitions) {
-          return;
-        }
-
-        try {
-          // Check each entity
-          for (const [entityName, definition] of Object.entries(
-            csn.definitions,
-          )) {
-            // Check if this is a view/projection with a query
-            if (definition.kind === "entity" && definition.query) {
-              const query = definition.query;
-
-              // Check if there's a GROUP BY clause
-              if (query.SELECT?.groupBy) {
-                const groupBy = query.SELECT.groupBy;
-                const columns = query.SELECT.columns || [];
-
-                // Extract key columns from the SELECT
-                const keyColumns = new Set<string>();
-                const nonKeyColumns = new Set<string>();
-
-                for (const col of columns) {
-                  if (col.ref) {
-                    const columnName = Array.isArray(col.ref)
-                      ? col.ref.join(".")
-                      : col.ref;
-                    const columnAlias = col.as || columnName;
-
-                    if (col.key === true) {
-                      keyColumns.add(columnName);
-                    } else if (!col.key && !isAggregateFunction(col)) {
-                      nonKeyColumns.add(columnName);
-                    }
-                  }
-                }
-
-                // Extract GROUP BY references
-                const groupByRefs = new Set<string>();
-                for (const groupByItem of groupBy) {
-                  if (groupByItem.ref) {
-                    const refName = Array.isArray(groupByItem.ref)
-                      ? groupByItem.ref.join(".")
-                      : groupByItem.ref;
-                    groupByRefs.add(refName);
-                  }
-                }
-
-                // Check 1: All keys must be in GROUP BY
-                for (const keyCol of keyColumns) {
-                  if (!groupByRefs.has(keyCol)) {
-                    const pos = findGroupByPosition(text, entityName);
-                    context.report({
-                      loc: {
-                        start: { line: pos.line, column: pos.column - 1 },
-                        end: { line: pos.line, column: pos.column + 10 },
-                      },
-                      messageId: "missingKeyInGroupBy",
-                      data: {
-                        keyCol,
-                        entityName,
-                      },
-                    });
-                  }
-                }
-
-                // Check 2: GROUP BY should only contain key columns (no non-key columns)
-                for (const groupByRef of groupByRefs) {
-                  if (
-                    !keyColumns.has(groupByRef) &&
-                    nonKeyColumns.has(groupByRef)
-                  ) {
-                    const pos = findColumnPosition(
-                      text,
-                      entityName,
-                      groupByRef,
-                      true,
-                    );
-                    context.report({
-                      loc: {
-                        start: { line: pos.line, column: pos.column - 1 },
-                        end: {
-                          line: pos.line,
-                          column: pos.column + groupByRef.length,
-                        },
-                      },
-                      messageId: "nonKeyInGroupBy",
-                      data: {
-                        groupByRef,
-                        entityName,
-                      },
-                    });
-                  }
-                }
-
-                // Check 3: GROUP BY should not have columns that aren't selected as keys
-                for (const groupByRef of groupByRefs) {
-                  if (
-                    !keyColumns.has(groupByRef) &&
-                    !nonKeyColumns.has(groupByRef)
-                  ) {
-                    const pos = findColumnPosition(
-                      text,
-                      entityName,
-                      groupByRef,
-                      true,
-                    );
-                    context.report({
-                      loc: {
-                        start: { line: pos.line, column: pos.column - 1 },
-                        end: {
-                          line: pos.line,
-                          column: pos.column + groupByRef.length,
-                        },
-                      },
-                      messageId: "undefinedKeyInGroupBy",
-                      data: {
-                        groupByRef,
-                        entityName,
-                      },
-                    });
-                  }
-                }
-              }
-            }
+      Program() {
+        for (const [entity, definition] of Object.entries(csn.definitions ?? {})) {
+          if (definition.kind !== "entity" || !definition.query) continue;
+          for (const select of selectsOf(definition.query)) {
+            checkSelect(context, sourceCode, entity, select);
           }
-        } catch (error: any) {
-          // Report processing errors
-          context.report({
-            loc: { start: { line: 1, column: 0 }, end: { line: 1, column: 1 } },
-            message: `Error processing CDS file: ${error.message}`,
-          });
         }
       },
     };
   },
 };
 
-/**
- * Helper to check if a column uses an aggregate function
- */
-function isAggregateFunction(col: Column): boolean {
-  if (col.func) {
-    const funcName = col.func.toLowerCase();
-    return ["min", "max", "sum", "avg", "count"].includes(funcName);
+function checkSelect(
+  context: Rule.RuleContext,
+  sourceCode: SourceCode,
+  entity: string,
+  select: Select,
+) {
+  if (!select.groupBy?.length || !select.columns) return;
+  // With `*` the keys come from the source entity, which this file may not define.
+  if (select.columns.some((column) => column === "*")) return;
+
+  const normalize = aliasNormalizer(select);
+  const keys = new Map<string, Column>();
+  const others = new Map<string, Column>();
+  for (const column of select.columns as Column[]) {
+    if (!column.ref) continue; // expressions and functions aren't compared
+    (column.key ? keys : others).set(normalize(column.ref), column);
   }
-  return false;
+  const groupBy = new Map<string, Expression>();
+  for (const item of select.groupBy) {
+    if (item.ref) groupBy.set(normalize(item.ref), item);
+  }
+
+  for (const [name, column] of keys) {
+    if (groupBy.has(name)) continue;
+    context.report({
+      loc: toLoc(column.$location, refToString(column.ref).length),
+      messageId: "missingKeyInGroupBy",
+      data: { column: refToString(column.ref), entity },
+    });
+  }
+  for (const [name, item] of groupBy) {
+    if (keys.has(name)) continue;
+    context.report({
+      loc: locateGroupByItem(sourceCode, select, item) ?? toLoc(select.$location, 6),
+      messageId: others.has(name) ? "nonKeyInGroupBy" : "unselectedInGroupBy",
+      data: { column: refToString(item.ref), entity },
+    });
+  }
+  for (const [name, column] of others) {
+    if (groupBy.has(name) || isAggregate(column)) continue;
+    context.report({
+      loc: toLoc(column.$location, refToString(column.ref).length),
+      messageId: "ungroupedColumn",
+      data: { column: refToString(column.ref), entity },
+    });
+  }
+}
+
+/** The SELECTs of a query, including each branch of a UNION. */
+function selectsOf(query: Query): Select[] {
+  if (query.SELECT) return [query.SELECT];
+  return (query.SET?.args ?? []).flatMap(selectsOf);
+}
+
+/**
+ * Compares `ID`, `o.ID` and `Orders.ID` as the same column when the view selects from a single
+ * source `Orders as o`. With joins, columns are compared as written.
+ */
+function aliasNormalizer(select: Select) {
+  const from = select.from;
+  const aliases = new Set<string>();
+  if (from?.ref && !from.join) {
+    const simpleName = refToString(from.ref).split(".").pop()!;
+    aliases.add(from.as ?? simpleName);
+    aliases.add(simpleName);
+  }
+  return (ref: Expression["ref"]) => {
+    const segments = refToString(ref).split(".");
+    if (segments.length > 1 && aliases.has(segments[0])) segments.shift();
+    return segments.join(".");
+  };
+}
+
+function isAggregate(column: Column): boolean {
+  return typeof column.func === "string" && AGGREGATES.has(column.func.toLowerCase());
+}
+
+/**
+ * The compiler gives GROUP BY items no location, so search for the reference after the
+ * `group by` that follows the SELECT.
+ */
+function locateGroupByItem(
+  sourceCode: SourceCode,
+  select: Select,
+  item: Expression,
+): AST.SourceLocation | undefined {
+  const start = select.$location;
+  if (!start?.line || !start.col) return undefined;
+  const text = sourceCode.text;
+  const groupBy = /\bgroup\s+by\b/gi;
+  groupBy.lastIndex = sourceCode.getIndexFromLoc({ line: start.line, column: start.col - 1 });
+  const clause = groupBy.exec(text);
+  if (!clause) return undefined;
+  const pattern = refToString(item.ref).split(".").map(escapeRegExp).join("\\s*\\.\\s*");
+  const search = new RegExp(`(?<![\\w.])${pattern}(?!\\w)`, "g");
+  search.lastIndex = clause.index + clause[0].length;
+  const match = search.exec(text);
+  if (!match) return undefined;
+  return {
+    start: sourceCode.getLocFromIndex(match.index),
+    end: sourceCode.getLocFromIndex(match.index + match[0].length),
+  };
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 export default rule;

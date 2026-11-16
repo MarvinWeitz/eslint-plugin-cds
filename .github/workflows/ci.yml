@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test features (${{ matrix.os }}, @sap/cds ${{ matrix.cds }}, eslint ${{ matrix.eslint }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        cds: ["8", "9", "10"]
+        eslint: ["10"]
+        node: ["22"]
+        include:
+          - os: ubuntu-latest
+            cds: "10"
+            eslint: "9"
+            node: "22"
+          - os: ubuntu-latest
+            cds: "10"
+            eslint: "10"
+            node: "24"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm ci --no-audit --no-fund
+      # The tests run against each supported major of @sap/cds and ESLint, not only the pinned dev dependencies.
+      - run: npm install --no-save --no-audit --no-fund @sap/cds@${{ matrix.cds }} eslint@${{ matrix.eslint }}
+      - run: npm test
+
+  package:
+    name: Package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "22"
+      - run: npm ci --no-audit --no-fund
+      - name: Install the packed tarball into a CAP project and lint it there
+        run: |
+          npm pack
+          mkdir "$RUNNER_TEMP/bookshop" && cd "$RUNNER_TEMP/bookshop"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund "$GITHUB_WORKSPACE"/cbs-consulting-eslint-plugin-cds-*.tgz @sap/cds eslint
+          echo "module.exports = [require('@cbs-consulting/eslint-plugin-cds').configs.recommended]" > eslint.config.js
+          mkdir db
+          printf '%s\n' "using { cuid } from '@sap/cds/common';" \
+            "@assert.unique.byCode: [code]" \
+            "entity Codes : cuid { code : String not null; }" > db/good.cds
+          printf '%s\n' "@assert.unique.byCode: [code]" \
+            "entity Codes { key ID : UUID; code : String; }" > db/bad.cds
+          npx eslint db/good.cds
+          if npx eslint db/bad.cds; then
+            echo "::error::The packed plugin did not report db/bad.cds."
+            exit 1
+          fi
+
+  # One check to require in branch protection, so the matrix can change without updating the
+  # protection rules. It fails when any job above fails or is cancelled.
+  test-features:
+    name: Test features
+    if: ${{ always() }}
+    needs: [test, package]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the results of all jobs
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Results: $RESULTS"
+          for result in $RESULTS; do
+            if [ "$result" != "success" ]; then
+              echo "::error::A required job did not succeed."
+              exit 1
+            fi
+          done

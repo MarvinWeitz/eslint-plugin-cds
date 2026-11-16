@@ -1,44 +1,51 @@
 {
-  "name": "@cbs-consulting/cds-eslint",
-  "version": "1.0.0",
-  "description": "ESLint plugin for CDS (Core Data Services) files with custom linting rules",
-  "main": "lib/index.js",
-  "files": [
-    "lib"
+  "name": "@cbs-consulting/eslint-plugin-cds",
+  "version": "0.1.0",
+  "description": "ESLint rules for SAP CAP CDS models: keys that match GROUP BY, unique constraints on not null elements, and more.",
+  "keywords": [
+    "sap",
+    "cap",
+    "cds",
+    "eslint",
+    "eslintplugin",
+    "eslint-plugin",
+    "lint"
   ],
-  "scripts": {
-    "build": "tsc",
-    "watch": "tsc --watch",
-    "test": "vitest run",
-    "test:watch": "vitest",
-    "clean": "rm -rf lib",
-    "prepublishOnly": "npm run clean && npm run build",
-    "commit": "git add . && npx cz"
+  "homepage": "https://github.com/cbs-consulting/eslint-plugin-cds#readme",
+  "bugs": "https://github.com/cbs-consulting/eslint-plugin-cds/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cbs-consulting/eslint-plugin-cds.git"
   },
-  "dependencies": {
-    "@sap/cds": "^8.0.0"
-  },
-  "devDependencies": {
-    "@commitlint/cli": "^19.0.0",
-    "@commitlint/config-conventional": "^19.0.0",
-    "@semantic-release/changelog": "^6.0.3",
-    "@semantic-release/git": "^10.0.1",
-    "@types/eslint": "^9.6.1",
-    "@types/node": "^20.10.5",
-    "commitizen": "^4.3.0",
-    "cz-conventional-changelog": "^3.3.0",
-    "eslint": "^9.39.2",
-    "semantic-release": "^23.0.0",
-    "typescript": "^5.3.3",
-    "vitest": "^2.1.8"
-  },
-  "peerDependencies": {
-    "eslint": ">=9.0.0"
-  },
+  "license": "Apache-2.0",
   "publishConfig": {
     "access": "public"
   },
+  "author": "cbs Corporate Business Solutions Unternehmensberatung GmbH",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "files": [
+    "lib/",
+    "LICENSE",
+    "README.md",
+    "CHANGELOG.md"
+  ],
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "npm run build && node --test \"test/*.test.js\"",
+    "prepack": "npm run build"
+  },
+  "peerDependencies": {
+    "@sap/cds": ">=8",
+    "eslint": ">=9"
+  },
+  "devDependencies": {
+    "@sap/cds": "10.2.2",
+    "@types/node": "22.20.5",
+    "eslint": "10.15.0",
+    "typescript": "5.9.3"
   }
 }
