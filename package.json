@@ -46,6 +46,6 @@
     "@sap/cds": "10.2.2",
     "@types/node": "26.6.6",
     "eslint": "10.15.0",
-    "typescript": "5.9.3"
+    "typescript": "7.0.2"
   }
 }
