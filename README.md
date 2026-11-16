@@ -1,169 +1,128 @@
-# @cbs-consulting/cds-eslint
+<div align="center">
 
-ESLint plugin for CDS (Core Data Services) files with custom linting rules for better code quality and consistency.
+<img src="https://raw.githubusercontent.com/cbs-consulting/eslint-plugin-cds/main/.github/assets/logo.svg" alt="" width="120" />
 
-## Installation
+# cbs ESLint Plugin for CDS
+
+**Catch CDS modeling mistakes in the editor, before the database or a duplicate row does.**
+
+[![npm](https://img.shields.io/npm/v/@cbs-consulting/eslint-plugin-cds?logo=npm&logoColor=white)](https://www.npmjs.com/package/@cbs-consulting/eslint-plugin-cds)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+[![Node.js](https://img.shields.io/badge/node-%3E%3D22-339933?logo=node.js&logoColor=white)](package.json)
+[![SAP CAP](https://img.shields.io/badge/%40sap%2Fcds-8%20%7C%209%20%7C%2010-0F4C5C)](#-how-it-works-and-its-limits)
+[![ESLint](https://img.shields.io/badge/eslint-9%20%7C%2010-0F4C5C?logo=eslint&logoColor=white)](#-quick-start)
+
+</div>
+
+---
+
+`@cbs-consulting/eslint-plugin-cds` adds ESLint rules for the `.cds` files of SAP CAP projects.
+The rules check things the CDS compiler accepts but that break at runtime or let bad data in: a
+view whose key doesn't match its `GROUP BY`, or an `@assert.unique` constraint on an element that
+can be null. Problems show up in VS Code as you type and fail the pipeline like any other lint
+error.
+
+It complements SAP's own [`@sap/eslint-plugin-cds`](https://www.npmjs.com/package/@sap/eslint-plugin-cds)
+and can run next to it.
+
+```text
+$ npx eslint db/
+db/views.cds
+  12:7  error  Key 'o.OrderNo' of 'my.app.OrderTotals' is not in GROUP BY, so the key is not unique. Add it to GROUP BY  @cbs-consulting/cds/group-by-matches-keys
+
+db/schema.cds
+  18:7  error  Element 'code' is used in @assert.unique.byCode of 'my.app.Codes' but can be null. Declare it 'not null' or remove it from the constraint  @cbs-consulting/cds/assert-unique-not-null
+```
+
+## ✨ Rules
+
+| Rule | What it checks | Recommended |
+| --- | --- | --- |
+| [`group-by-matches-keys`](docs/rules/group-by-matches-keys.md) | The keys of a view with `GROUP BY` are exactly the grouped columns. | ✅ |
+| [`assert-unique-not-null`](docs/rules/assert-unique-not-null.md) | Every element in an `@assert.unique` constraint is `not null` or a key. | ✅ |
+
+## 🚀 Quick start
 
 ```bash
-npm install --save-dev @cbs-consulting/cds-eslint eslint
+npm install --save-dev @cbs-consulting/eslint-plugin-cds eslint # your project already has @sap/cds
 ```
 
-## Usage
+`eslint.config.js`:
 
-### Configuration (ESLint 9+ Flat Config)
-
-Create an `eslint.config.js` in your project root:
-
-```javascript
-const cdsLint = require("@cbs-consulting/cds-eslint");
+```js
+const cds = require('@cbs-consulting/eslint-plugin-cds')
 
 module.exports = [
-  // Simply use the recommended config - it includes parser and all settings
-  cdsLint.configs.recommended,
-  
-  // ...your other configs
-];
+  cds.configs.recommended
+  // your other configs
+]
 ```
 
-That's it! The plugin handles the CDS parser internally.
+The config sets the CDS parser for `**/*.cds` and turns on the recommended rules. Then run
+`npx eslint .`.
 
-### Custom Configuration
+## 📝 Configuration
 
-If you want to customize the rules:
+To pick rules or change their level, configure the plugin yourself:
 
-```javascript
-const cdsLint = require("@cbs-consulting/cds-eslint");
+```js
+const cds = require('@cbs-consulting/eslint-plugin-cds')
 
 module.exports = [
   {
-    files: ["**/*.cds"],
-    languageOptions: {
-      parser: cdsLint.parsers.cds,
-    },
-    plugins: {
-      "@cbs-consulting/cds-eslint": cdsLint,
-    },
+    files: ['**/*.cds'],
+    languageOptions: { parser: cds.parsers.cds },
+    plugins: { '@cbs-consulting/cds': cds },
     rules: {
-      "@cbs-consulting/cds-eslint/group-by-matches-keys": "warn", // or "error"
-    },
-  },
-];
+      '@cbs-consulting/cds/group-by-matches-keys': 'error',
+      '@cbs-consulting/cds/assert-unique-not-null': 'warn'
+    }
+  }
+]
 ```
 
-### VS Code Integration
+| Config | What it turns on |
+| --- | --- |
+| `configs.recommended` | The rules marked recommended above, as errors. |
+| `configs.all` | Every rule, as errors. New rules join it in minor releases. |
 
-For the best development experience with inline error highlighting in VS Code:
-
-1. **Install the ESLint extension**:
-   - Open VS Code
-   - Go to Extensions (Ctrl+Shift+X / Cmd+Shift+X)
-   - Search for "ESLint" by Microsoft
-   - Click Install
-
-2. **Configure VS Code settings**:
-   
-   Add to your `.vscode/settings.json`:
-   
-   ```json
-   {
-     "eslint.validate": [
-       "javascript",
-       "javascriptreact",
-       "typescript",
-       "typescriptreact",
-       "cds"
-     ]
-   }
-   ```
-
-## Rules
-
-### `assert-unique-not-null`
-
-Ensures that every field referenced by `@assert.unique` constraints is declared as `NOT NULL` (or is a key).
-
-**Examples of incorrect code:**
+To silence one finding, use an ESLint comment in the `.cds` file:
 
 ```cds
-@assert.unique.byCode: [ code ] // ❌ nullable field in unique constraint
-entity BadAssertUnique {
+entity Codes {
   key ID   : UUID;
-      code : String(20); // ❌ nullable
-};
+      code : String(20); // eslint-disable-line @cbs-consulting/cds/assert-unique-not-null
+}
 ```
 
-**Examples of correct code:**
+### VS Code
 
-```cds
-@assert.unique.byCode: [ code ]
-entity GoodAssertUnique {
-  key ID   : UUID;
-      code : String(20) not null;
-};
+Install the [ESLint extension](https://marketplace.visualstudio.com/items?itemName=dbaeumer.vscode-eslint)
+and let it check CDS files, in `.vscode/settings.json`:
+
+```json
+{
+  "eslint.validate": ["javascript", "typescript", "cds"]
+}
 ```
 
-### `group-by-matches-keys`
+## ❓ How it works and its limits
 
-Ensures that GROUP BY clauses in CDS views match key columns exactly.
+- **One file at a time.** The parser reads each `.cds` file with the `@sap/cds-compiler` that
+  your project's `@sap/cds` brings, without resolving `using` imports. That keeps linting fast
+  and lets every file lint on its own, even with errors elsewhere in the model.
+- **What is not in the file is not checked.** Elements that come from an include such as
+  `cuid` or `managed`, an entity defined in another file, or an `annotate` in another file are
+  skipped instead of guessed.
+- **Syntax errors are reported once,** as an ESLint parsing error at the position the compiler
+  gives.
+- **Needs `@sap/cds` 8 or newer** in the project, and ESLint 9 or newer with flat config.
 
-**Rule Details:**
+## 🤝 Contributing
 
-This rule enforces that GROUP BY clauses properly align with the key columns defined in CDS entity projections and views.
+See [CONTRIBUTING.md](CONTRIBUTING.md). Security problems go through the
+[Security Policy](SECURITY.md), not public issues.
 
-**Examples of incorrect code:**
+## 📄 License
 
-```cds
-// ❌ Missing key in GROUP BY
-entity BadExample1 as
-  select from Orders as o {
-    key o.ID,
-    key o.OrderNo,  // ❌ OrderNo is a key but not in GROUP BY
-        sum(o.price) as totalPrice
-  }
-  group by o.ID;
-
-// ❌ Non-key column in GROUP BY
-entity BadExample2 as
-  select from Orders as o {
-    key o.ID,
-        o.quantity,  // ❌ quantity is not a key but is in GROUP BY
-        sum(o.price) as totalPrice
-  }
-  group by
-    o.ID,
-    o.quantity;
-
-// ❌ Undefined column in GROUP BY
-entity BadExample3 as
-  select from Orders as o {
-    key o.productID,
-        count(*) as orderCount
-  }
-  group by
-    o.productID,
-    o.customerID;  // ❌ customerID is not selected
-```
-
-**Examples of correct code:**
-
-```cds
-// ✅ All keys in GROUP BY, no non-keys
-entity GoodExample1 as
-  select from Orders as o {
-    key o.ID,
-    key o.OrderNo,
-        sum(o.price) as totalPrice
-  }
-  group by
-    o.ID,
-    o.OrderNo;
-
-// ✅ Single key with aggregation
-entity GoodExample2 as
-  select from Orders as o {
-    key o.productID,
-        count(*) as orderCount,
-        sum(o.price) as totalRevenue
-  }
-  group by o.productID;
-```
+[Apache License 2.0](LICENSE), © 2026 cbs Corporate Business Solutions Unternehmensberatung GmbH.

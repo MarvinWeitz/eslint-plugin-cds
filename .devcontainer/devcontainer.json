@@ -1,5 +1,5 @@
 {
-	"name": "cds-linter",
+	"name": "eslint-plugin-cds",
 	"image": "mcr.microsoft.com/devcontainers/base:trixie",
 	"features": {
 		"ghcr.io/devcontainers/features/node:1": {}

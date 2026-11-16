@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+  <rect x="4" y="4" width="112" height="112" rx="24" fill="#EE7D01" />
+  <!-- CDS lines; the middle one carries a lint squiggle -->
+  <path d="M24 32 H70 M24 52 H58 M24 84 H52" fill="none" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round" />
+  <path d="M24 64 q4 -5 8 0 t8 0 t8 0 t8 0 t8 0" fill="none" stroke="#FADBB8" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" />
+  <!-- check badge; change the translate values to move it -->
+  <g transform="translate(0 0)">
+    <circle cx="84" cy="80" r="18" fill="#FFFFFF" />
+    <path d="M75 80 L81.5 86.5 L93 74" fill="none" stroke="#EE7D01" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" />
+  </g>
+</svg>

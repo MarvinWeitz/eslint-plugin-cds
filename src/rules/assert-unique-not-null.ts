@@ -1,247 +1,97 @@
-import { Rule } from "eslint";
-import { CSN } from "../types/cds";
-import { findColumnPosition, findEntityPosition } from "../utils/position";
+import type { Rule } from "eslint";
+import type { Definition, Element, Expression, Extension, Location } from "../types/cds";
+import { docsUrl, getCsn, refToString, toLoc } from "./utils";
 
 /**
- * ESLint Rule: assert-unique-not-null
- *
- * Ensures all fields referenced in @assert.unique constraints are NOT NULL.
+ * Every element in an `@assert.unique` constraint must be `not null` or a key. Databases treat
+ * NULL values as distinct, so a nullable element lets duplicates through the constraint.
  */
 const rule: Rule.RuleModule = {
   meta: {
     type: "problem",
     docs: {
-      description:
-        "Ensure fields used in @assert.unique constraints are declared NOT NULL",
-      category: "Possible Errors",
+      description: "Require elements used in @assert.unique constraints to be not null",
       recommended: true,
+      url: docsUrl("assert-unique-not-null"),
     },
     messages: {
-      nullableUniqueField:
-        "Field '{{fieldName}}' used in @assert.unique for entity '{{entityName}}' must be NOT NULL",
+      nullableUniqueElement:
+        "Element '{{element}}' is used in {{annotation}} of '{{entity}}' but can be null. Declare it 'not null' or remove it from the constraint.",
     },
     schema: [],
   },
 
-  create(context: Rule.RuleContext): Rule.RuleListener {
-    const filename = context.filename;
-
-    if (!filename.endsWith(".cds")) {
-      return {};
-    }
-
-    const sourceCode = context.sourceCode;
-    const text = sourceCode.getText();
-
-    let csn: CSN | null = null;
-    let parseError: Error | null = null;
-
-    try {
-      const cdsCompiler = require("@sap/cds-compiler");
-      const sources = { [filename]: text };
-      const result = cdsCompiler.compileSources(sources, {
-        flavor: "parsed",
-        docs: true,
-      });
-      csn = result as CSN;
-    } catch (error: any) {
-      parseError = error;
-    }
+  create(context) {
+    const csn = getCsn(context);
+    if (!csn) return {};
 
     return {
       Program() {
-        if (parseError) {
-          context.report({
-            loc: { start: { line: 1, column: 0 }, end: { line: 1, column: 1 } },
-            message: `CDS parsing error: ${parseError.message}`,
-          });
-          return;
-        }
-
-        if (!csn?.definitions) {
-          return;
-        }
-
-        try {
-          for (const [entityName, definition] of Object.entries(
-            csn.definitions,
-          )) {
-            if (definition.kind !== "entity") {
-              continue;
-            }
-
-            const uniqueFields = collectUniqueFields(definition);
-            if (uniqueFields.length === 0) {
-              continue;
-            }
-
-            for (const rawFieldRef of uniqueFields) {
-              const candidateFieldNames = toCandidateFieldNames(rawFieldRef);
-              const fieldName = candidateFieldNames.find(
-                (name) => definition.elements?.[name],
-              );
-
-              if (!fieldName) {
-                continue;
-              }
-
-              const fieldDef = definition.elements?.[fieldName];
-              const isNotNull =
-                fieldDef?.notNull === true || fieldDef?.key === true;
-
-              if (!isNotNull) {
-                const pos = findBestPosition(
-                  text,
-                  entityName,
-                  rawFieldRef,
-                  fieldName,
-                );
-                context.report({
-                  loc: {
-                    start: { line: pos.line, column: pos.column - 1 },
-                    end: {
-                      line: pos.line,
-                      column: pos.column + fieldName.length,
-                    },
-                  },
-                  messageId: "nullableUniqueField",
-                  data: {
-                    fieldName,
-                    entityName,
-                  },
-                });
-              }
+        const entities = csn.definitions ?? {};
+        const check = (
+          entityName: string,
+          carrier: Definition | Extension,
+          entity: Definition,
+          fallback: Location | undefined,
+        ) => {
+          for (const [annotation, value] of Object.entries(carrier)) {
+            if (annotation !== "@assert.unique" && !annotation.startsWith("@assert.unique.")) continue;
+            for (const reference of collectReferences(value)) {
+              // The first path segment is the element of this entity. For `author.ID` the
+              // foreign key column `author_ID` is as nullable as the association `author`.
+              const elementName = refToString(reference.ref).split(".")[0];
+              const element: Element | undefined = entity.elements?.[elementName];
+              // Elements from includes (cuid, managed, …) or other files can't be checked here.
+              if (!element || element.key || element.notNull) continue;
+              context.report({
+                loc: toLoc(reference.$location ?? element.$location ?? fallback, elementName.length),
+                messageId: "nullableUniqueElement",
+                data: { element: elementName, annotation, entity: entityName },
+              });
             }
           }
-        } catch (error: any) {
-          context.report({
-            loc: { start: { line: 1, column: 0 }, end: { line: 1, column: 1 } },
-            message: `Error processing CDS file: ${error.message}`,
-          });
+        };
+
+        for (const [name, definition] of Object.entries(entities)) {
+          if (definition.kind === "entity") check(name, definition, definition, definition.$location);
+        }
+        // `annotate Books with @assert.unique…` in the same file as the entity.
+        for (const extension of csn.extensions ?? []) {
+          const target = extension.annotate && resolveTarget(extension.annotate, entities);
+          if (target) check(target.name, extension, target.definition, extension.$location);
         }
       },
     };
   },
 };
 
-function findBestPosition(
-  text: string,
-  entityName: string,
-  rawFieldRef: string,
-  fieldName: string,
-): { line: number; column: number } {
-  const refPos = findColumnPosition(text, entityName, rawFieldRef, false);
-  if (!(refPos.line === 1 && refPos.column === 1)) {
-    return refPos;
-  }
-
-  const fieldPos = findColumnPosition(text, entityName, fieldName, false);
-  if (!(fieldPos.line === 1 && fieldPos.column === 1)) {
-    return fieldPos;
-  }
-
-  return findEntityPosition(text, entityName);
+function resolveTarget(name: string, definitions: Record<string, Definition>) {
+  const matches = Object.keys(definitions).filter(
+    (candidate) => candidate === name || candidate.endsWith(`.${name}`),
+  );
+  if (matches.length !== 1 || definitions[matches[0]].kind !== "entity") return undefined;
+  return { name: matches[0], definition: definitions[matches[0]] };
 }
 
-function toCandidateFieldNames(rawRef: string): string[] {
-  const cleaned = rawRef.trim();
-  if (!cleaned) {
-    return [];
-  }
-
-  const parts = cleaned.split(".").filter(Boolean);
-  if (parts.length === 0) {
-    return [];
-  }
-
-  const first = parts[0];
-  const last = parts[parts.length - 1];
-
-  if (first === last) {
-    return [first];
-  }
-
-  return [cleaned, last, first];
-}
-
-function extractUniqueFields(assertUniqueAnnotation: any): string[] {
-  const out = new Set<string>();
-
-  const visit = (value: any): void => {
-    if (value == null) {
-      return;
-    }
-
-    if (typeof value === "string") {
-      out.add(value);
-      return;
-    }
-
-    if (Array.isArray(value)) {
-      for (const item of value) {
-        visit(item);
+/** Collects the element references of an annotation value like `[code, locale]` or `[{"=": "code"}]`. */
+function collectReferences(value: unknown): Expression[] {
+  const out: Expression[] = [];
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      node.forEach(visit);
+    } else if (node && typeof node === "object") {
+      const object = node as Record<string, unknown> & Expression;
+      if (typeof object["="] === "string") {
+        out.push({ ref: (object["="] as string).split("."), $location: object.$location });
+      } else if (Array.isArray(object.ref)) {
+        out.push(object);
+      } else {
+        Object.values(object).forEach(visit);
       }
-      return;
-    }
-
-    if (typeof value !== "object") {
-      return;
-    }
-
-    if (typeof value["="] === "string") {
-      out.add(value["="]);
-      return;
-    }
-
-    if (typeof value.ref === "string") {
-      out.add(value.ref);
-      return;
-    }
-
-    if (Array.isArray(value.ref)) {
-      const refText = value.ref
-        .map((segment: any) => {
-          if (typeof segment === "string") {
-            return segment;
-          }
-          if (segment && typeof segment.id === "string") {
-            return segment.id;
-          }
-          return "";
-        })
-        .filter(Boolean)
-        .join(".");
-
-      if (refText) {
-        out.add(refText);
-      }
-      return;
-    }
-
-    for (const nested of Object.values(value)) {
-      visit(nested);
     }
   };
-
-  visit(assertUniqueAnnotation);
-  return Array.from(out);
-}
-
-function collectUniqueFields(definition: Record<string, any>): string[] {
-  const out = new Set<string>();
-
-  for (const [annotationName, annotationValue] of Object.entries(definition)) {
-    if (
-      annotationName === "@assert.unique" ||
-      annotationName.startsWith("@assert.unique.")
-    ) {
-      for (const field of extractUniqueFields(annotationValue)) {
-        out.add(field);
-      }
-    }
-  }
-
-  return Array.from(out);
+  visit(value);
+  return out;
 }
 
 export default rule;
