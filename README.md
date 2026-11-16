@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/cbs-consulting/eslint-plugin-cds/main/.github/assets/logo.svg" alt="" width="120" />
+<img src=".github/assets/logo.svg" alt="" width="120" />
 
 # cbs ESLint Plugin for CDS
 
