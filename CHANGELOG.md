@@ -18,6 +18,11 @@ that version and the date.
 - Reports point at the right line when two views or entities share a name in different contexts
   or services, and no longer mark one character too many.
 - `eslint-disable` comments now work in `.cds` files.
+- New rule `no-unknown-annotation-paths`, in the recommended config: reports annotation paths such
+  as `@UI.LineItem: [{ Value: titel }]` that name an element the entity doesn't have.
+- New rule `require-string-length`: reports `String` without a length, which gets a different
+  column length on SAP HANA, SQLite and PostgreSQL.
+- New rule `no-unused-using`: reports names imported with `using` that the file doesn't use.
 - `group-by-matches-keys` treats `ID`, `o.ID` and `Orders.ID` as the same column, checks each
   branch of a `UNION`, skips views that select `*`, and reports selected columns that are neither a
   key, aggregated nor grouped. Its messages say how to fix the problem.

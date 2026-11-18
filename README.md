@@ -40,6 +40,9 @@ db/schema.cds
 | --- | --- | --- |
 | [`group-by-matches-keys`](docs/rules/group-by-matches-keys.md) | The keys of a view with `GROUP BY` are exactly the grouped columns. | ✅ |
 | [`assert-unique-not-null`](docs/rules/assert-unique-not-null.md) | Every element in an `@assert.unique` constraint is `not null` or a key. | ✅ |
+| [`no-unknown-annotation-paths`](docs/rules/no-unknown-annotation-paths.md) | Paths in annotations such as `@UI.LineItem` name elements the entity has. | ✅ |
+| [`require-string-length`](docs/rules/require-string-length.md) | `String` elements and types have a length, so every database gets the same column. | |
+| [`no-unused-using`](docs/rules/no-unused-using.md) | Every name imported with `using` is used. | |
 
 ## 🚀 Quick start
 

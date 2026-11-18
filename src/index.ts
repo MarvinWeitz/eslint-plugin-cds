@@ -1,6 +1,9 @@
 import type { Linter, Rule } from "eslint";
 import assertUniqueNotNull from "./rules/assert-unique-not-null";
 import groupByMatchesKeys from "./rules/group-by-matches-keys";
+import noUnknownAnnotationPaths from "./rules/no-unknown-annotation-paths";
+import noUnusedUsing from "./rules/no-unused-using";
+import requireStringLength from "./rules/require-string-length";
 import cdsParser from "./parsers/cds";
 
 const { name, version } = require("../package.json") as { name: string; version: string };
@@ -10,6 +13,9 @@ const PREFIX = "@cbs-consulting/cds";
 const rules: Record<string, Rule.RuleModule> = {
   "assert-unique-not-null": assertUniqueNotNull,
   "group-by-matches-keys": groupByMatchesKeys,
+  "no-unknown-annotation-paths": noUnknownAnnotationPaths,
+  "no-unused-using": noUnusedUsing,
+  "require-string-length": requireStringLength,
 };
 
 const plugin = {
