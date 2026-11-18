@@ -9,6 +9,7 @@ export interface Location {
 }
 
 export interface CSN {
+  requires?: string[];
   definitions?: Record<string, Definition>;
   extensions?: Extension[];
 }
@@ -16,7 +17,12 @@ export interface CSN {
 export interface Definition {
   kind?: string;
   query?: Query;
+  projection?: Select;
+  includes?: string[];
   elements?: Record<string, Element>;
+  type?: string;
+  length?: number;
+  items?: Element;
   $location?: Location;
   [annotation: `@${string}`]: unknown;
 }
@@ -37,6 +43,8 @@ export interface Query {
 export interface Select {
   from?: Source;
   columns?: (Column | "*")[];
+  excluding?: string[];
+  mixin?: Record<string, Element>;
   groupBy?: Expression[];
   $location?: Location;
 }
@@ -61,11 +69,21 @@ export interface Expression {
 export interface Column extends Expression {
   as?: string;
   key?: boolean;
+  inline?: unknown[];
+  expand?: unknown[];
 }
 
 export interface Element {
   key?: boolean;
   notNull?: boolean;
-  type?: unknown;
+  type?: string;
+  length?: number;
+  /** A name, or the elements of an inline aspect in `Composition of many { … }`. */
+  target?: string | { elements?: Record<string, Element> };
+  on?: unknown[];
+  items?: Element;
+  elements?: Record<string, Element>;
+  targetAspect?: string | { elements?: Record<string, Element> };
   $location?: Location;
+  [annotation: `@${string}`]: unknown;
 }
