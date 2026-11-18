@@ -26,6 +26,8 @@
   "types": "lib/index.d.ts",
   "files": [
     "lib/",
+    "docs/",
+    "skills/",
     "LICENSE",
     "README.md",
     "CHANGELOG.md"

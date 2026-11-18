@@ -37,6 +37,37 @@ describe('plugin', () => {
   })
 })
 
+describe('agent skill', () => {
+  const root = path.join(__dirname, '..')
+  const readJson = (file) => JSON.parse(fs.readFileSync(path.join(root, file), 'utf8'))
+
+  it('has a SKILL.md for each skill with a name that matches its folder and a description', () => {
+    const skills = fs.readdirSync(path.join(root, 'skills'))
+    assert.ok(skills.length > 0)
+    for (const skill of skills) {
+      const text = fs.readFileSync(path.join(root, 'skills', skill, 'SKILL.md'), 'utf8')
+      const frontmatter = text.match(/^---\n([\s\S]*?)\n---\n/)
+      assert.ok(frontmatter, `skills/${skill}/SKILL.md has no frontmatter`)
+      const field = (key) => frontmatter[1].match(new RegExp(`^${key}: (.+)$`, 'm'))?.[1]
+      assert.equal(field('name'), skill)
+      assert.match(skill, /^[a-z0-9]+(-[a-z0-9]+)*$/)
+      assert.ok(field('description')?.length <= 1024, `skills/${skill}/SKILL.md needs a description of at most 1024 characters`)
+    }
+  })
+
+  it('ships the skills and rule docs in the package', () => {
+    assert.ok(pkg.files.includes('skills/'))
+    assert.ok(pkg.files.includes('docs/'))
+  })
+
+  it('lists the repository as a Claude Code plugin in its marketplace', () => {
+    const marketplace = readJson('.claude-plugin/marketplace.json')
+    const manifest = readJson('.claude-plugin/plugin.json')
+    assert.deepEqual(marketplace.plugins.map((p) => [p.name, p.source]), [[manifest.name, './']])
+    assert.equal(manifest.license, pkg.license)
+  })
+})
+
 describe('parser', () => {
   it('reports a CDS syntax error once, where it is', () => {
     const messages = lint('namespace test;\nentity X { key ID UUID }')

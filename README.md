@@ -106,6 +106,29 @@ and let it check CDS files, in `.vscode/settings.json`:
 }
 ```
 
+## 🤖 AI coding agents
+
+The package comes with an [agent skill](skills/cds-lint/SKILL.md). It tells coding agents how to
+set up the plugin in a CAP project and to lint the `.cds` files they change, and it loads by
+itself when an agent works on CDS models.
+
+In Claude Code, install it as a plugin from this repository:
+
+```text
+/plugin install eslint-plugin-cds --marketplace cbs-consulting/eslint-plugin-cds
+```
+
+On Claude Code before 2.1.275, add the marketplace first with
+`/plugin marketplace add cbs-consulting/eslint-plugin-cds`, then run
+`/plugin install eslint-plugin-cds@cbs-consulting`.
+
+For other agents, or to keep the skill in your repository, copy it from the installed package into
+your agent's skills folder, for example `.claude/skills/` for Claude Code:
+
+```bash
+cp -r node_modules/@cbs-consulting/eslint-plugin-cds/skills/cds-lint .claude/skills/
+```
+
 ## ❓ How it works and its limits
 
 - **One file at a time.** The parser reads each `.cds` file with the `@sap/cds-compiler` that

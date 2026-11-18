@@ -19,6 +19,8 @@ without resolving imports and hands the parsed CSN to the rules as parser servic
 | `src/rules/*.ts` | One file per rule; `utils.ts` has the shared helpers. |
 | `src/types/cds.d.ts` | The parts of the parsed CSN the rules read. |
 | `docs/rules/*.md` | One page per rule, linked from the README and from `meta.docs.url`. |
+| `skills/cds-lint/SKILL.md` | Agent skill for users: sets up the plugin and lints `.cds` files; shipped in the package. |
+| `.claude-plugin/` | Makes the repository a Claude Code plugin marketplace that installs the skill. |
 | `test/` | `node:test` suite on the built `lib/`; rule tests use ESLint's `RuleTester`. |
 
 ## Commands
@@ -39,6 +41,8 @@ There is no linter or formatter configured. Match the style of the surrounding c
   by name in `.cds` files. Renaming one is a breaking change; say so in the changelog.
 - **A rule only reports what the file shows.** Imports are not resolved, so skip what comes from
   includes or other files instead of guessing.
+- **Keep the skill generic.** `skills/cds-lint/SKILL.md` points to the README and `docs/rules`
+  instead of listing rules, so a new rule needs no change there.
 - **Use the project's `@sap/cds`.** It is a peer dependency; don't add `@sap/cds` or
   `@sap/cds-compiler` as a runtime dependency.
 - **Every rule has a test file, a page in `docs/rules` and a row in the README;**
