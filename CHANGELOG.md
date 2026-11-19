@@ -6,6 +6,10 @@ that version and the date.
 
 ## Unreleased
 
+- An agent skill sets up the plugin in CAP projects and has coding agents lint the `.cds` files
+  they change. Install it in Claude Code with
+  `/plugin install eslint-plugin-cds --marketplace cbs-consulting/eslint-plugin-cds`, or copy
+  `skills/cds-lint` from the package. The package now also contains the rule pages from `docs/rules`.
 - The package is now `@cbs-consulting/eslint-plugin-cds`, following ESLint's naming, and rules are
   named `@cbs-consulting/cds/<rule>`. It replaces `@cbs-consulting/cds-eslint` 1.0.0; change the
   package and the rule prefix in your ESLint config.

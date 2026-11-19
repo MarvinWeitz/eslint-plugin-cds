@@ -1,0 +1,12 @@
+{
+  "name": "eslint-plugin-cds",
+  "description": "Sets up @cbs-consulting/eslint-plugin-cds in SAP CAP projects and lints .cds files as you edit them.",
+  "author": {
+    "name": "cbs Corporate Business Solutions Unternehmensberatung GmbH",
+    "email": "cp_opensource@cbs-consulting.de"
+  },
+  "homepage": "https://github.com/cbs-consulting/eslint-plugin-cds#readme",
+  "repository": "https://github.com/cbs-consulting/eslint-plugin-cds",
+  "license": "Apache-2.0",
+  "keywords": ["sap", "cap", "cds", "eslint", "lint"]
+}
