@@ -46,8 +46,8 @@
   },
   "devDependencies": {
     "@sap/cds": "10.2.2",
-    "@types/node": "26.6.11",
-    "eslint": "10.15.0",
+    "@types/node": "26.6.12",
+    "eslint": "10.16.0",
     "typescript": "7.0.2"
   }
 }
