@@ -115,15 +115,20 @@ The package comes with an [agent skill](skills/cds-lint/SKILL.md). It tells codi
 set up the plugin in a CAP project and to lint the `.cds` files they change, and it loads by
 itself when an agent works on CDS models.
 
-In Claude Code, install it as a plugin from this repository:
+The repository is also a plugin in the
+[cbs Agentic Marketplace](https://github.com/cbs-consulting/agentic-marketplace), so you can
+install the skill once for all your projects:
 
 ```text
-/plugin install eslint-plugin-cds --marketplace cbs-consulting/eslint-plugin-cds
+/plugin marketplace add cbs-consulting/agentic-marketplace     # Claude Code
+/plugin install eslint-plugin-cds@cbs-consulting
 ```
 
-On Claude Code before 2.1.275, add the marketplace first with
-`/plugin marketplace add cbs-consulting/eslint-plugin-cds`, then run
-`/plugin install eslint-plugin-cds@cbs-consulting`.
+```bash
+copilot plugin marketplace add cbs-consulting/agentic-marketplace  # GitHub Copilot CLI
+copilot plugin install eslint-plugin-cds@cbs-consulting
+codex plugin marketplace add cbs-consulting/agentic-marketplace    # Codex, then /plugins
+```
 
 For other agents, or to keep the skill in your repository, copy it from the installed package into
 your agent's skills folder, for example `.claude/skills/` for Claude Code:
