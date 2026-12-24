@@ -44,7 +44,7 @@ Remove customer names and internal details from CDS snippets before you paste th
    users. A pull request that changes nothing a user notices, such as a CI, test or
    documentation fix, gets the label "no changelog" instead.
 7. Open a pull request against `main` and fill in the template. It needs the checks
-   **Test features** and **Changelog entry**. A macOS failure shows up on `main` after the merge;
+   **Test** and **Changelog entry**. A macOS failure shows up on `main` after the merge;
    fix it in a new pull request.
 
 Do not change the version: it is raised only when a release is prepared.
@@ -59,8 +59,7 @@ Do not change the version: it is raised only when a release is prepared.
 3. After the merge, wait for the check **Tested on macOS** on the merged commit. The workflow
    **Retry unstarted jobs** runs macOS jobs again that got no machine, right after CI and then
    hourly, up to 30 attempts. If it still hasn't passed, re-run the failed jobs of CI or start CI
-   by hand on `main`. Dependabot updates that merge by themselves start no CI on `main`, so start
-   it by hand when one of them is the newest commit.
+   by hand on `main`.
 4. Then a maintainer starts the **Release** workflow. It refuses a commit without a passed
    **Tested on macOS** check. The maintainer approves the staged version on npmjs.com. The workflow
    then creates the GitHub release. If the approval takes longer than half an hour, choose "Re-run
