@@ -25,6 +25,9 @@ body:
       options:
         - group-by-matches-keys
         - assert-unique-not-null
+        - no-unknown-annotation-paths
+        - require-string-length
+        - no-unused-using
         - Parser (parsing errors, eslint-disable comments)
         - Not sure
     validations:
