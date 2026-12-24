@@ -58,7 +58,9 @@ There is no linter or formatter configured. Match the style of the surrounding c
   when another plugin's parser is active.
 - **Every pull request adds a line under `## Unreleased` in `CHANGELOG.md`**, written for users,
   or gets the label `no changelog`.
-- **CI runs on Windows, macOS and Linux.** Use `path`, don't assume a POSIX shell in tests.
+- **CI runs on Windows, macOS and Linux.** Use `path`, don't assume a POSIX shell in tests. Pull
+  requests test Windows and Linux only; macOS runs on `main` after the merge and in runs started by
+  hand, and a release needs its check "Tested on macOS".
 - **Dependencies are pinned exactly** (npm versions without `^`, GitHub Actions by commit SHA).
   Don't add a runtime dependency without asking; the plugin has none.
 
