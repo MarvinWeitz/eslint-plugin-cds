@@ -23,7 +23,7 @@ can be null. Problems show up in VS Code as you type and fail the pipeline like 
 error.
 
 It complements SAP's own [`@sap/eslint-plugin-cds`](https://www.npmjs.com/package/@sap/eslint-plugin-cds)
-and can run next to it.
+and can [run next to it](#next-to-saps-plugin).
 
 ```text
 $ npx eslint db/
@@ -38,7 +38,7 @@ db/schema.cds
 
 | Rule | What it checks | Recommended |
 | --- | --- | --- |
-| [`group-by-matches-keys`](docs/rules/group-by-matches-keys.md) | The keys of a view with `GROUP BY` are exactly the grouped columns. | ✅ |
+| [`group-by-matches-keys`](docs/rules/group-by-matches-keys.md) | The key of a view with `GROUP BY` matches the grouped columns. | ✅ |
 | [`assert-unique-not-null`](docs/rules/assert-unique-not-null.md) | Every element in an `@assert.unique` constraint is `not null` or a key. | ✅ |
 | [`no-unknown-annotation-paths`](docs/rules/no-unknown-annotation-paths.md) | Paths in annotations such as `@UI.LineItem` name elements the entity has. | ✅ |
 | [`require-string-length`](docs/rules/require-string-length.md) | `String` elements and types have a length, so every database gets the same column. | |
@@ -50,16 +50,19 @@ db/schema.cds
 npm install --save-dev @cbs-consulting/eslint-plugin-cds eslint # your project already has @sap/cds
 ```
 
-`eslint.config.js`:
+`eslint.config.mjs`:
 
 ```js
-const cds = require('@cbs-consulting/eslint-plugin-cds')
+import cds from '@cbs-consulting/eslint-plugin-cds'
 
-module.exports = [
+export default [
   cds.configs.recommended
   // your other configs
 ]
 ```
+
+In a CommonJS `eslint.config.js`, write `const cds = require('@cbs-consulting/eslint-plugin-cds')`
+and `module.exports = [ … ]` instead.
 
 The config sets the CDS parser for `**/*.cds` and turns on the recommended rules. Then run
 `npx eslint .`.
@@ -69,9 +72,9 @@ The config sets the CDS parser for `**/*.cds` and turns on the recommended rules
 To pick rules or change their level, configure the plugin yourself:
 
 ```js
-const cds = require('@cbs-consulting/eslint-plugin-cds')
+import cds from '@cbs-consulting/eslint-plugin-cds'
 
-module.exports = [
+export default [
   {
     files: ['**/*.cds'],
     languageOptions: { parser: cds.parsers.cds },
@@ -98,6 +101,45 @@ entity Codes {
 }
 ```
 
+### Next to SAP's plugin
+
+Put the configs of `@sap/eslint-plugin-cds` after this one:
+
+```js
+import cds from '@cbs-consulting/eslint-plugin-cds'
+import sap from '@sap/eslint-plugin-cds'
+
+export default [
+  cds.configs.recommended,
+  sap.configs.recommended
+]
+```
+
+ESLint uses one parser for each file, the one of the last config. The rules of both plugins work
+with either parser. In the other order, though, ESLint can call an `eslint-disable` comment for one
+of SAP's rules unused, because SAP's plugin applies these comments itself.
+
+### Next to other configs
+
+A config without `files` also applies to `.cds` files. Rules that need another parser, such as the
+type-checked rules of `typescript-eslint`, then fail there, so limit those configs to their own
+files:
+
+```js
+import cds from '@cbs-consulting/eslint-plugin-cds'
+import { defineConfig } from 'eslint/config'
+import tseslint from 'typescript-eslint'
+
+export default defineConfig([
+  cds.configs.recommended,
+  {
+    files: ['**/*.ts'],
+    extends: [tseslint.configs.recommendedTypeChecked],
+    languageOptions: { parserOptions: { projectService: true } }
+  }
+])
+```
+
 ### VS Code
 
 Install the [ESLint extension](https://marketplace.visualstudio.com/items?itemName=dbaeumer.vscode-eslint)
@@ -115,15 +157,20 @@ The package comes with an [agent skill](skills/cds-lint/SKILL.md). It tells codi
 set up the plugin in a CAP project and to lint the `.cds` files they change, and it loads by
 itself when an agent works on CDS models.
 
-In Claude Code, install it as a plugin from this repository:
+The repository is also a plugin in the
+[cbs Agentic Marketplace](https://github.com/cbs-consulting/agentic-marketplace), so you can
+install the skill once for all your projects:
 
 ```text
-/plugin install eslint-plugin-cds --marketplace cbs-consulting/eslint-plugin-cds
+/plugin marketplace add cbs-consulting/agentic-marketplace     # Claude Code
+/plugin install eslint-plugin-cds@cbs-consulting
 ```
 
-On Claude Code before 2.1.275, add the marketplace first with
-`/plugin marketplace add cbs-consulting/eslint-plugin-cds`, then run
-`/plugin install eslint-plugin-cds@cbs-consulting`.
+```bash
+copilot plugin marketplace add cbs-consulting/agentic-marketplace  # GitHub Copilot CLI
+copilot plugin install eslint-plugin-cds@cbs-consulting
+codex plugin marketplace add cbs-consulting/agentic-marketplace    # Codex, then /plugins
+```
 
 For other agents, or to keep the skill in your repository, copy it from the installed package into
 your agent's skills folder, for example `.claude/skills/` for Claude Code:
@@ -136,12 +183,13 @@ cp -r node_modules/@cbs-consulting/eslint-plugin-cds/skills/cds-lint .claude/ski
 
 - **One file at a time.** The parser reads each `.cds` file with the `@sap/cds-compiler` that
   your project's `@sap/cds` brings, without resolving `using` imports. That keeps linting fast
-  and lets every file lint on its own, even with errors elsewhere in the model.
-- **What is not in the file is not checked.** Elements that come from an include such as
-  `cuid` or `managed`, an entity defined in another file, or an `annotate` in another file are
-  skipped instead of guessed.
-- **Syntax errors are reported once,** as an ESLint parsing error at the position the compiler
-  gives.
+  and lets every file lint on its own, even with errors elsewhere in the model. In a monorepo,
+  each file is read with the `@sap/cds` of its own package.
+- **What is not in the file is not checked.** Includes, types and `extend` in the same file count.
+  An aspect, type or entity from another file, or an `annotate` in another file, is skipped instead
+  of guessed. `cuid`, `managed` and the rest of `@sap/cds/common` are known.
+- **Errors in the CDS are reported once,** as an ESLint parsing error at the position the compiler
+  gives. The rules don't run on that file until it is fixed.
 - **Needs `@sap/cds` 8 or newer** in the project, and ESLint 9 or newer with flat config.
 
 ## 🤝 Contributing

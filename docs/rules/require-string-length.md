@@ -27,7 +27,6 @@ Incorrect:
 entity Books {
   key ID    : UUID;
       title : String;         // ❌
-      tags  : many String;    // ❌
 }
 
 type Name : String;           // ❌
@@ -39,7 +38,7 @@ Correct:
 entity Books {
   key ID    : UUID;
       title : String(100);
-      tags  : many String(20);
+      tags  : many String;    // arrays are stored in one large column
       notes : LargeString;
 }
 
@@ -48,11 +47,13 @@ type Name : String(100);
 
 ## Details
 
-- Checks elements of entities and aspects, `type` definitions, `many String`, structured
-  elements, inline `Composition of many { … }` and `extend … with { … }`.
+- Checks elements of entities and aspects, `type` definitions, structured elements, inline
+  `Composition of many { … }` and `extend … with { … }`.
 - An element typed with a String type, such as `name : Name`, is checked on the type.
-- Views, projections, action and function parameters and events are not stored, so they are not
-  checked.
+- What has no column of its own is not checked: views, projections, action and function
+  parameters, events, `virtual` elements, calculated elements without `stored`, and arrays such as
+  `many String`. Neither are entities with `@cds.persistence.skip` or `@cds.persistence.exists`
+  set to true.
 - If your project sets `cds.cdsc.defaultStringLength`, every database uses the same default and
   you may not need this rule.
 

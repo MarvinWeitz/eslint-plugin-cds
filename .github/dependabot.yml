@@ -4,10 +4,14 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # Stays at the lowest supported Node.js version, so the type check finds newer APIs.
+      - dependency-name: "@types/node"
+        update-types: [version-update:semver-major]
     groups:
       npm-minor-and-patch:
         update-types: [minor, patch]
-    labels: [dependencies]
+    labels: [dependencies, no changelog]
   - package-ecosystem: github-actions
     directory: /
     schedule:

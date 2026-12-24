@@ -1,31 +1,33 @@
-import type { AST, Rule, SourceCode } from "eslint";
-import type { Column, Expression, Query, Select } from "../types/cds";
-import { docsUrl, getCsn, refToString, toLoc } from "./utils";
-
-const AGGREGATES = new Set([
-  "avg",
-  "count",
-  "max",
-  "min",
-  "sum",
-  "string_agg",
-  "stddev",
-  "var",
-  "variance",
-  "median",
-]);
+import type { AST, SourceCode } from "eslint";
+import { isToMany, segmentName, selectsOf, type Model, type SourcePath } from "../model";
+import type { Column, Element, Expression, Ref, Select, Xpr } from "../types/cds";
+import { defineRule, escapeRegExp, refToString, toLoc, type CdsRuleContext } from "./utils";
 
 /**
- * In a view with GROUP BY, the keys must be exactly the grouped columns. Otherwise the key is not
- * unique (a grouped column is missing from the key) or the view doesn't group by its key.
+ * Functions that work on one row. Every other function can be an aggregate, because databases have
+ * more of them than a list here can keep up with.
  */
-const rule: Rule.RuleModule = {
-  meta: {
+const ROW_FUNCTIONS = new Set(
+  (
+    "abs ceil ceiling coalesce concat contains date day days_between endswith floor fractionalseconds " +
+    "hour ifnull indexof left length lower lpad ltrim matchespattern minute month months_between nullif " +
+    "replace right round rpad rtrim second startswith substr substring time tolower toupper trim upper " +
+    "year years_between"
+  ).split(" "),
+);
+
+/**
+ * In a view with GROUP BY, the key must identify a group: every key column is grouped, and so is
+ * every other column that is not aggregated. Grouping by more than the key is fine as long as the
+ * key decides the value of the other grouped columns.
+ */
+export default defineRule(
+  "group-by-matches-keys",
+  {
     type: "problem",
     docs: {
       description: "Require the GROUP BY of a CDS view to match its key columns",
       recommended: true,
-      url: docsUrl("group-by-matches-keys"),
     },
     messages: {
       missingKeyInGroupBy:
@@ -35,104 +37,229 @@ const rule: Rule.RuleModule = {
       unselectedInGroupBy:
         "'{{column}}' is in GROUP BY of '{{entity}}' but not selected as a key. Select it as key, or remove it from GROUP BY.",
       ungroupedColumn:
-        "'{{column}}' of '{{entity}}' is neither a key, aggregated, nor in GROUP BY. Mark it as key and group by it, or aggregate it.",
+        "'{{column}}' of '{{entity}}' is neither aggregated nor in GROUP BY. Add it to GROUP BY, or aggregate it.",
     },
-    schema: [],
   },
-
-  create(context) {
-    const csn = getCsn(context);
-    if (!csn) return {};
-    const sourceCode = context.sourceCode;
-
-    return {
-      Program() {
-        for (const [entity, definition] of Object.entries(csn.definitions ?? {})) {
-          if (definition.kind !== "entity" || !definition.query) continue;
-          for (const select of selectsOf(definition.query)) {
-            checkSelect(context, sourceCode, entity, select);
-          }
-        }
-      },
-    };
+  (context) => {
+    for (const [entity, definition] of Object.entries(context.model.definitions)) {
+      if (definition.kind !== "entity") continue;
+      // The first branch of a UNION decides the key, so `key` in the other ones has no effect
+      selectsOf(definition).forEach((select, index) => checkSelect(context, entity, select, index === 0));
+    }
   },
-};
+);
 
 function checkSelect(
-  context: Rule.RuleContext,
-  sourceCode: SourceCode,
+  { model, sourceCode, report }: CdsRuleContext,
   entity: string,
   select: Select,
+  decidesKey: boolean,
 ) {
   if (!select.groupBy?.length || !select.columns) return;
-  // With `*` the keys come from the source entity, which this file may not define.
-  if (select.columns.some((column) => column === "*")) return;
+  const columns = select.columns.flatMap((column) => expandInline(column));
+  // With `*` the columns come from the source entity, which this file may not define.
+  if (columns.includes("*")) return;
 
-  const normalize = aliasNormalizer(select);
-  const keys = new Map<string, Column>();
-  const others = new Map<string, Column>();
-  for (const column of select.columns as Column[]) {
-    if (!column.ref) continue; // expressions and functions aren't compared
-    (column.key ? keys : others).set(normalize(column.ref), column);
-  }
-  const groupBy = new Map<string, Expression>();
-  for (const item of select.groupBy) {
-    if (item.ref) groupBy.set(normalize(item.ref), item);
+  const query = new QueryColumns(model, select, columns as Column[]);
+  const keys = query.columns.filter((column) => column.key);
+  const groupBy = select.groupBy.map((item) => query.resolveSelf(item));
+
+  for (const column of query.columns) {
+    if (!needsGrouping(column) || query.isCovered(column, groupBy)) continue;
+    const name = column.ref ? refToString(column.ref) : (column.as ?? "");
+    report({
+      loc: toLoc(column.$location, name.length),
+      messageId: column.key && decidesKey ? "missingKeyInGroupBy" : "ungroupedColumn",
+      data: { column: name, entity },
+    });
   }
 
-  for (const [name, column] of keys) {
-    if (groupBy.has(name)) continue;
-    context.report({
-      loc: toLoc(column.$location, refToString(column.ref).length),
-      messageId: "missingKeyInGroupBy",
-      data: { column: refToString(column.ref), entity },
+  // A view without an explicit key takes it from the source, which can be in another file
+  if (!decidesKey || !keys.length) return;
+  groupBy.forEach((item, index) => {
+    if (!item.ref || isConstant(item) || query.isDecidedBy(item.ref, keys)) return;
+    const written = select.groupBy![index];
+    report({
+      loc: locateGroupByItem(sourceCode, select, written) ?? toLoc(select.$location, 6),
+      messageId: query.isCovered(item, query.columns) ? "nonKeyInGroupBy" : "unselectedInGroupBy",
+      data: { column: refToString(written.ref), entity },
     });
+  });
+}
+
+/** Turns `author.{ ID, name }` into the columns `author.ID` and `author.name`. */
+function expandInline(column: Column | "*"): (Column | "*")[] {
+  if (column === "*" || !column.inline) return [column];
+  return column.inline.flatMap(expandInline).map((inner) => {
+    if (inner === "*" || !inner.ref) return inner;
+    return { ...inner, key: column.key ?? inner.key, ref: [...(column.ref ?? []), ...inner.ref] };
+  });
+}
+
+/** Whether a column must be in GROUP BY. Constants, aggregates and subqueries don't need to be. */
+function needsGrouping(column: Column): boolean {
+  if (isConstant(column) || column.virtual || column.expand || column.SELECT || column.SET) return false;
+  if (column.ref) return !["$self", "$projection"].includes(segmentName(column.ref[0]));
+  return !canAggregate(column) && refsIn(column).length > 0;
+}
+
+/** Parameters such as `:year` and variables such as `$now` and `$user.id` are the same for all rows. */
+function isConstant({ ref, param }: Expression): boolean {
+  if (param) return true;
+  const first = ref && segmentName(ref[0]);
+  return first !== undefined && first.startsWith("$") && first !== "$self" && first !== "$projection";
+}
+
+/** Whether an expression contains a function that can be an aggregate or a window function. */
+function canAggregate(expression: Expression): boolean {
+  if (expression.func && (expression.xpr || !ROW_FUNCTIONS.has(expression.func.toLowerCase()))) return true;
+  return operandsOf(expression).some(canAggregate);
+}
+
+/** The parts of an expression that are expressions themselves, without subqueries. */
+function operandsOf({ args, xpr, list }: Expression): Expression[] {
+  const operands = [...(Array.isArray(args) ? args : Object.values(args ?? {})), ...(xpr ?? []), ...(list ?? [])];
+  return operands.filter((operand) => typeof operand === "object");
+}
+
+function refsIn(expression: Expression): Expression[] {
+  if (expression.ref) return isConstant(expression) ? [] : [expression];
+  return operandsOf(expression).flatMap(refsIn);
+}
+
+/** Compares the columns of a query as the columns of its sources. */
+class QueryColumns {
+  private readonly sources: Map<string, string | undefined>;
+
+  constructor(
+    private readonly model: Model,
+    private readonly select: Select,
+    readonly columns: Column[],
+  ) {
+    this.sources = model.sourcesOf(select);
   }
-  for (const [name, item] of groupBy) {
-    if (keys.has(name)) continue;
-    context.report({
-      loc: locateGroupByItem(sourceCode, select, item) ?? toLoc(select.$location, 6),
-      messageId: others.has(name) ? "nonKeyInGroupBy" : "unselectedInGroupBy",
-      data: { column: refToString(item.ref), entity },
-    });
+
+  /** The column that `$self.total` or `$projection.total` refers to. */
+  resolveSelf(item: Expression): Expression {
+    if (item.ref?.length !== 2 || !["$self", "$projection"].includes(segmentName(item.ref[0]))) return item;
+    const name = segmentName(item.ref[1]);
+    return (
+      this.columns.find(({ as, ref }) => (as ?? (ref && segmentName(ref[ref.length - 1]))) === name) ?? item
+    );
   }
-  for (const [name, column] of others) {
-    if (groupBy.has(name) || isAggregate(column)) continue;
-    context.report({
-      loc: toLoc(column.$location, refToString(column.ref).length),
-      messageId: "ungroupedColumn",
-      data: { column: refToString(column.ref), entity },
-    });
+
+  /** Whether the expressions include the column, all columns behind it or all operands it is made of. */
+  isCovered(column: Expression, by: Expression[]): boolean {
+    if (!column.ref) {
+      const text = textOf(column);
+      if (by.some((other) => textOf(other) === text)) return true;
+      return operandsOf(column).every((operand) => isConstant(operand) || this.isCovered(operand, by));
+    }
+    const refs = by.flatMap(({ ref }) => (ref ? [this.locate(ref)] : []));
+    const path = this.locate(column.ref);
+    if (refs.some((other) => isSame(path, other))) return true;
+
+    const paths = this.columnsBehind(path);
+    const others = refs.flatMap((ref) => this.columnsBehind(ref) ?? []);
+    if (paths) {
+      if (paths.every((part) => others.some((other) => isSame(part, other)))) return true;
+    }
+    // `author` and `author.ID` can be the same column when the file doesn't show the association
+    return refs.some(
+      (other) => (!paths && startsWith(other, path)) || (startsWith(path, other) && !this.columnsBehind(other)),
+    );
+  }
+
+  /**
+   * Whether the key decides the value of a grouped column, so that grouping by the column too
+   * doesn't split a key value over several rows. True as well when the file doesn't show it.
+   */
+  isDecidedBy(ref: Ref, keys: Column[]): boolean {
+    // Whatever a calculated key such as `year(date)` is made of counts as part of the key
+    const known = [...keys.flatMap(refsIn), ...this.filteredByConstant()];
+    if (this.isCovered({ ref }, known)) return true;
+    // The condition of a join can make columns of one source depend on those of another
+    if (this.sources.size !== 1) return true;
+
+    const { alias, path } = this.locate(ref);
+    const source = this.sources.get(alias!);
+    const has = (...column: Ref) => this.isCovered({ ref: [alias!, ...column] }, known);
+
+    let decided = this.keysAreIn(source, (key) => has(key));
+    for (let length = 1; length < path.length; length++) {
+      const step = path.slice(0, length);
+      const element = this.model.elementAt(source, step);
+      if (!element) return true;
+      if (element.target === undefined) continue;
+      if (isToMany(element)) {
+        // A filter can pick one row. The `on` condition can link a part of the target's key to
+        // this row, so one key element is enough.
+        const isFiltered = typeof step[step.length - 1] === "object";
+        const targetKeys = this.targetKeys(element);
+        decided = isFiltered || !targetKeys || (decided && targetKeys.some((key) => has(...step, key)));
+      } else {
+        decided ||= has(...step);
+      }
+    }
+    return decided;
+  }
+
+  private keysAreIn(source: string | undefined, has: (key: string) => boolean): boolean {
+    const keys = this.model.keysOf(source);
+    return !keys || keys.every(has);
+  }
+
+  private targetKeys({ target }: Element): string[] | undefined {
+    if (typeof target !== "object") return this.model.keysOf(target);
+    return Object.entries(target.elements ?? {}).flatMap(([name, element]) => (element.key ? [name] : []));
+  }
+
+  /** The columns that `where` or a filter on the source compares with a constant, like `locale = 'en'`. */
+  private filteredByConstant(): Expression[] {
+    const filters = (this.select.from?.ref ?? []).map((segment) => typeof segment === "object" && segment.where);
+    return [this.select.where, ...filters].flatMap((condition) => (condition ? constantsIn(condition) : []));
+  }
+
+  private locate(ref: Ref): SourcePath {
+    return this.model.locate(ref, this.sources);
+  }
+
+  /** The database columns of an association or structure, or undefined when the file doesn't show them. */
+  private columnsBehind({ alias, path }: SourcePath): SourcePath[] | undefined {
+    const element =
+      this.select.mixin?.[segmentName(path[0])] ?? this.model.elementAt(this.sources.get(alias ?? ""), path);
+    return this.model.columnPaths(element)?.map((below) => ({ alias, path: [...path, ...below] }));
   }
 }
 
-/** The SELECTs of a query, including each branch of a UNION. */
-function selectsOf(query: Query): Select[] {
-  if (query.SELECT) return [query.SELECT];
-  return (query.SET?.args ?? []).flatMap(selectsOf);
+/** The references that must be equal to a constant for the condition to hold. */
+function constantsIn(condition: Xpr): Expression[] {
+  if (condition.includes("or") || condition.includes("not")) return [];
+  return condition.flatMap((operand, index) => {
+    if (typeof operand === "string") return [];
+    if (operand.xpr) return constantsIn(operand.xpr);
+    const isCompared = condition[index + 1] === "=" || condition[index - 1] === "=";
+    const other = condition[index + 1] === "=" ? condition[index + 2] : condition[index - 2];
+    const isFixed = typeof other === "object" && (other.val !== undefined || isConstant(other));
+    return operand.ref && isCompared && isFixed ? [operand] : [];
+  });
 }
 
-/**
- * Compares `ID`, `o.ID` and `Orders.ID` as the same column when the view selects from a single
- * source `Orders as o`. With joins, columns are compared as written.
- */
-function aliasNormalizer(select: Select) {
-  const from = select.from;
-  const aliases = new Set<string>();
-  if (from?.ref && !from.join) {
-    const simpleName = refToString(from.ref).split(".").pop()!;
-    aliases.add(from.as ?? simpleName);
-    aliases.add(simpleName);
-  }
-  return (ref: Expression["ref"]) => {
-    const segments = refToString(ref).split(".");
-    if (segments.length > 1 && aliases.has(segments[0])) segments.shift();
-    return segments.join(".");
-  };
+/** Two paths are the same column, also when the source of one of them is not known. */
+function isSame(a: SourcePath, b: SourcePath): boolean {
+  return a.path.length === b.path.length && startsWith(a, b);
 }
 
-function isAggregate(column: Column): boolean {
-  return typeof column.func === "string" && AGGREGATES.has(column.func.toLowerCase());
+function startsWith(a: SourcePath, b: SourcePath): boolean {
+  if (a.alias !== undefined && b.alias !== undefined && a.alias !== b.alias) return false;
+  return b.path.every((segment, index) => index < a.path.length && textOf(segment) === textOf(a.path[index]));
+}
+
+/** An expression or path segment as text without its locations and name, to compare it with others. */
+function textOf(node: unknown): string {
+  return JSON.stringify(node, (key, value: unknown) =>
+    ["$location", "as", "key", "cast"].includes(key) ? undefined : value,
+  );
 }
 
 /**
@@ -161,9 +288,3 @@ function locateGroupByItem(
     end: sourceCode.getLocFromIndex(match.index + match[0].length),
   };
 }
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-export default rule;

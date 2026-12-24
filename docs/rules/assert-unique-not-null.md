@@ -13,6 +13,12 @@ meant to stop.
 
 ## Examples
 
+The books refer to this entity:
+
+```cds
+entity Authors { key ID : UUID; }
+```
+
 Incorrect:
 
 ```cds
@@ -22,7 +28,7 @@ entity Codes {
       code : String(20); // ❌ can be null
 }
 
-@assert.unique.byAuthor: [author.ID]
+@assert.unique.byAuthor: [author]
 entity Books {
   key ID     : UUID;
       author : Association to Authors; // ❌ the foreign key author_ID can be null
@@ -38,7 +44,7 @@ entity Codes {
       code : String(20) not null;
 }
 
-@assert.unique.byAuthor: [author.ID]
+@assert.unique.byAuthor: [author]
 entity Books {
   key ID     : UUID;
       author : Association to Authors not null;
@@ -48,11 +54,16 @@ entity Books {
 ## Details
 
 - Both `@assert.unique` and named constraints such as `@assert.unique.byCode` are checked, also
-  when they are added with `annotate … with` in the same file.
-- For a path such as `author.ID`, the first segment is the element that is checked, because the
-  foreign key column is as nullable as the association.
+  when `annotate … with` or `extend … with` in the same file adds them, or when an entity gets
+  them from an aspect in the same file.
+- Name the association itself, like `[author]`. CAP turns it into the foreign key columns, and
+  rejects a path such as `[author.ID]` when it builds the SQL.
+- `not null` can come from the type of the element, such as `type Code : String(20) not null`.
+  When the type is in another file, the element is skipped.
+- A structured element is as many columns as it has elements, and `not null` on the structure
+  doesn't apply to them. So each of its elements in the constraint must be `not null`.
 - Elements the file does not declare, for example from `cuid`, `managed` or another file, are
-  skipped.
+  skipped. So are views and projections, because CAP creates no constraint for them.
 
 ## Options
 

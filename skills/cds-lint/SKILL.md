@@ -65,8 +65,11 @@ Check first, then change only what is missing. Tell the user what you changed.
    ```
 
    `configs.recommended` sets the CDS parser for `**/*.cds` and turns on the recommended rules.
-   `configs.all` turns on every rule; use it only if the user asks. If the project already uses
-   SAP's `@sap/eslint-plugin-cds`, keep it.
+   `configs.all` turns on every rule; use it only if the user asks.
+
+   If the project already uses SAP's `@sap/eslint-plugin-cds`, keep it and put its configs after
+   `cds.configs.recommended`. If another config without `files` makes rules fail on `.cds` files,
+   such as the type-checked rules of `typescript-eslint`, limit that config to its own files.
 5. **Script.** If `package.json` has no `lint` script, add `"lint": "eslint ."`.
 6. **VS Code.** If the project has a `.vscode/` folder or the user works in VS Code, add `"cds"` to
    `eslint.validate` in `.vscode/settings.json`. Merge it into the existing list and keep the
@@ -112,13 +115,18 @@ npx eslint path/to/changed.cds
   code : String(20); // eslint-disable-line @cbs-consulting/cds/assert-unique-not-null
   ```
 
-- **A parsing error is a CDS syntax error** at the line and column given. Fix the syntax first;
-  rules don't run on a file that does not parse.
+- **A parsing error comes from the CDS compiler,** at the line and column given: wrong syntax, but
+  also a name that is defined twice or not at all. Fix it first and lint again. Only the first error
+  is shown, and rules don't run on a file that has one.
 - **Don't change the ESLint config to get a clean run** unless the user asks.
 
 ## Limits
 
-The plugin reads one file at a time and does not resolve `using` imports. Elements from includes
-such as `cuid` or `managed`, entities from other files and `annotate` statements in other files are
-not checked. A clean lint run does not mean the whole model compiles; to check that, compile the
-model too, for example with `npx cds compile srv --to csn > /dev/null`.
+The plugin reads one file at a time and does not resolve `using` imports. Aspects, types and
+entities from other files and `annotate` statements in other files are
+not checked. A clean lint run does not mean the whole model compiles. To check that, compile the
+model too, in the folder of the CAP project:
+
+```bash
+node -e "require('@sap/cds').load('*').then(() => console.log('The model compiles'))"
+```

@@ -39,6 +39,10 @@ entity Books : cuid {
 - `using from './file';` imports no names and is never reported. Use it for files you need only
   for their extensions and annotations.
 - Each unused name is reported on its own, so you can remove it from a list.
+- When nothing else is used from a file, removing the last name also stops loading the file, and
+  its definitions can disappear from the model. The message then suggests `using from './file';`.
+- When a definition is imported under two names, such as `using { my.Books, my.Books as B }`, a
+  name that the file doesn't use is reported.
 
 ## Options
 

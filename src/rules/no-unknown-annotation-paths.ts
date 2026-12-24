@@ -1,6 +1,7 @@
-import type { Rule } from "eslint";
-import type { CSN, Column, Definition, Element, Location, Select } from "../types/cds";
-import { docsUrl, getCsn, refToString, toLoc } from "./utils";
+import type { AST, SourceCode } from "eslint";
+import type { Elements, Model } from "../model";
+import type { Definition, Element, Extension, Location, Ref } from "../types/cds";
+import { defineRule, escapeRegExp, refToString, toLoc } from "./utils";
 
 /** Elements that CAP adds to entities, which annotations may refer to. */
 const GENERATED = new Set([
@@ -15,69 +16,65 @@ const GENERATED = new Set([
   "up_",
 ]);
 
-/** Annotation properties whose paths point into another entity or name something else. */
-const FOREIGN_PROPERTIES = new Set(["entity", "CollectionPath", "ValueListProperty", "Action", "SemanticObject"]);
-
-/** Elements of the aspects in `@sap/cds/common`. */
-const COMMON_ASPECTS: Record<string, string[]> = {
-  cuid: ["ID"],
-  managed: ["createdAt", "createdBy", "modifiedAt", "modifiedBy"],
-  temporal: ["validFrom", "validTo"],
-  "sap.common.CodeList": ["name", "descr"],
-  "sap.common.TextsAspect": ["locale"],
-};
-
-/** The elements an entity is known to have, or undefined when the file doesn't show all of them. */
-interface Known {
-  names: Set<string>;
-  /** Managed associations, which also expose their foreign keys such as `author_ID`. */
-  associations: string[];
-}
+/**
+ * Annotation properties whose paths point into another entity or name something else, such as
+ * `@Search.ranking: HIGH`.
+ */
+const FOREIGN_PROPERTIES = new Set([
+  "entity",
+  "CollectionPath",
+  "ValueListProperty",
+  "Action",
+  "SemanticObject",
+  "SemanticObjectProperty",
+  "ranking",
+]);
 
 /**
  * Paths in annotations such as `@UI.LineItem: [{ Value: title }]` must name an element of the
  * entity. The compiler accepts any path there, and a typo only shows up as an empty column or
  * field in the Fiori app.
  */
-const rule: Rule.RuleModule = {
-  meta: {
+export default defineRule(
+  "no-unknown-annotation-paths",
+  {
     type: "problem",
     docs: {
       description: "Disallow annotation paths to elements that the entity doesn't have",
       recommended: true,
-      url: docsUrl("no-unknown-annotation-paths"),
     },
     messages: {
       unknownPath:
         "{{annotation}} refers to '{{path}}', but '{{entity}}' has no element '{{element}}'. Fix the path or add the element.",
     },
-    schema: [],
   },
+  ({ model, sourceCode, report }) => {
+    /** What is reported already, as several entities can include the same aspect. */
+    const reported = new Map<object, Set<string>>();
 
-  create(context) {
-    const csn = getCsn(context);
-    if (!csn) return {};
-    const definitions = csn.definitions ?? {};
-    const cache = new Map<string, Known | undefined>();
-    const known = (name: string) => knownElements(name, csn, cache, new Set());
-
-    /** Checks the annotations on one carrier (an entity, an element or an `annotate`). */
+    /** Checks the annotations of a statement, or of one element in it. */
     const check = (
       entity: string,
-      elements: Known,
-      carrier: object,
+      elements: Elements,
+      carrier: Definition | Extension | Element,
+      overriding: (object | undefined)[],
       location: Location | undefined,
       elementName?: string,
     ) => {
       for (const [annotation, value] of Object.entries(carrier)) {
-        if (!annotation.startsWith("@")) continue;
+        if (!annotation.startsWith("@") || isForeign(annotation)) continue;
+        if (overriding.some((other) => other && annotation in other)) continue;
         for (const path of collectPaths(value)) {
           // `items/@UI.LineItem` and `$self.title` start with the element too.
           const segments = path.split(/[./]/);
           const first = segments[0] === "$self" ? segments[1] : segments[0];
-          if (!first || /^[$@]/.test(first) || isKnown(first, elements)) continue;
-          context.report({
-            loc: locatePath(context, path, location),
+          // `_` stands for an open end in `@assert.range: [0, _]`
+          if (!first || /^([$@]|_$)/.test(first) || isKnown(first, elements, model)) continue;
+          const seen = reported.get(carrier) ?? new Set();
+          if (seen.has(annotation + path)) continue;
+          reported.set(carrier, seen.add(annotation + path));
+          report({
+            loc: locatePath(sourceCode, path, location),
             messageId: "unknownPath",
             data: {
               path,
@@ -90,46 +87,58 @@ const rule: Rule.RuleModule = {
       }
     };
 
-    const checkWithElements = (
-      entity: string,
-      elements: Known,
-      carrier: { elements?: Record<string, Element>; $location?: Location },
-    ) => {
-      check(entity, elements, carrier, carrier.$location);
-      for (const [name, element] of Object.entries(carrier.elements ?? {})) {
-        check(entity, elements, element, element.$location ?? carrier.$location, name);
-      }
-    };
+    for (const [entity, definition] of Object.entries(model.definitions)) {
+      if (definition.kind !== "entity") continue;
+      const known = model.elementsOf(entity);
+      if (!known?.complete) continue;
 
-    return {
-      Program() {
-        for (const [name, definition] of Object.entries(definitions)) {
-          if (definition.kind !== "entity" && definition.kind !== "aspect") continue;
-          const elements = known(name);
-          if (elements) checkWithElements(name, elements, definition);
+      const checkStatement = (statement: Definition | Extension, overriding: (Definition | Extension)[]) => {
+        check(entity, known.elements, statement, overriding, statement.$location);
+        for (const [name, element] of Object.entries(statement.elements ?? {})) {
+          const others = overriding.map((other) => other.elements?.[name]);
+          check(entity, known.elements, element, others, element.$location ?? statement.$location, name);
         }
-        // `annotate Books with @UI.LineItem: […]` when Books is defined in the same file.
-        for (const extension of csn.extensions ?? []) {
-          const target = extension.annotate;
-          if (!target || !definitions[target]) continue;
-          const elements = known(target);
-          if (elements) checkWithElements(target, elements, extension);
-        }
-      },
-    };
+      };
+      const own = model.statementsOf(entity);
+      for (const statement of own) checkStatement(statement, []);
+      // The entity inherits the annotations of its aspects. Their paths can name any of its
+      // elements, so an aspect is checked with each entity that includes it.
+      for (const aspect of model.includesOf(entity)) {
+        for (const statement of model.statementsOf(aspect)) checkStatement(statement, own);
+      }
+    }
   },
-};
+);
+
+/** Whether an annotation such as `@Common.ValueList.CollectionPath` names something other than an element. */
+function isForeign(annotation: string): boolean {
+  return annotation.split(/[.#]/).some((segment) => FOREIGN_PROPERTIES.has(segment));
+}
+
+function isKnown(name: string, elements: Elements, model: Model): boolean {
+  if (elements.has(name) || GENERATED.has(name)) return true;
+  // OData and the database flatten names: `author_ID`, `address_street`, `address_country_code`.
+  for (const [prefix, element] of elements) {
+    if (!name.startsWith(`${prefix}_`)) continue;
+    const type = element && model.typeOf(element);
+    // A type from another file can be an association or a structure
+    if (!type) return true;
+    if (type.target !== undefined && !type.on) return true;
+    const rest = name.slice(prefix.length + 1);
+    if (type.elements && isKnown(rest, new Map(Object.entries(type.elements)), model)) return true;
+  }
+  return false;
+}
 
 /**
  * Annotation values carry no location, so the report goes to the occurrence of the path nearest
  * to the annotated element or statement.
  */
-function locatePath(context: Rule.RuleContext, path: string, near: Location | undefined) {
+function locatePath(sourceCode: SourceCode, path: string, near: Location | undefined): AST.SourceLocation {
   const fallback = toLoc(near, path.length);
-  const { text } = context.sourceCode;
-  const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const pattern = new RegExp(`(?<![\\p{L}\\p{N}_$.])${escaped}(?![\\p{L}\\p{N}_$])`, "gu");
-  const target = context.sourceCode.getIndexFromLoc(fallback.start);
+  const { text } = sourceCode;
+  const pattern = new RegExp(`(?<![\\p{L}\\p{N}_$.])${escapeRegExp(path)}(?![\\p{L}\\p{N}_$])`, "gu");
+  const target = sourceCode.getIndexFromLoc(fallback.start);
   // Prefer the statement around the location: from the `;` before it to the `;` after it.
   const from = text.lastIndexOf(";", target - 1) + 1;
   const next = text.indexOf(";", target);
@@ -146,111 +155,9 @@ function locatePath(context: Rule.RuleContext, path: string, near: Location | un
   }
   if (best === undefined) return fallback;
   return {
-    start: context.sourceCode.getLocFromIndex(best),
-    end: context.sourceCode.getLocFromIndex(best + path.length),
+    start: sourceCode.getLocFromIndex(best),
+    end: sourceCode.getLocFromIndex(best + path.length),
   };
-}
-
-function isKnown(name: string, elements: Known): boolean {
-  return (
-    elements.names.has(name) ||
-    GENERATED.has(name) ||
-    elements.associations.some((association) => name.startsWith(`${association}_`))
-  );
-}
-
-function knownElements(
-  name: string,
-  csn: CSN,
-  cache: Map<string, Known | undefined>,
-  visiting: Set<string>,
-): Known | undefined {
-  if (cache.has(name)) return cache.get(name);
-  if (visiting.has(name)) return undefined;
-  visiting.add(name);
-  const result = computeKnown(name, csn, cache, visiting);
-  visiting.delete(name);
-  cache.set(name, result);
-  return result;
-}
-
-function computeKnown(
-  name: string,
-  csn: CSN,
-  cache: Map<string, Known | undefined>,
-  visiting: Set<string>,
-): Known | undefined {
-  const definition: Definition | undefined = csn.definitions?.[name];
-  if (!definition) return undefined;
-  const known: Known = { names: new Set(), associations: [] };
-  const merge = (other: Known) => {
-    other.names.forEach((element) => known.names.add(element));
-    known.associations.push(...other.associations);
-  };
-
-  for (const include of definition.includes ?? []) {
-    const local = csn.definitions?.[include] && knownElements(include, csn, cache, visiting);
-    if (local) merge(local);
-    else if (COMMON_ASPECTS[include] && csn.requires?.includes("@sap/cds/common")) {
-      COMMON_ASPECTS[include].forEach((element) => known.names.add(element));
-    } else return undefined;
-  }
-
-  const select: Select | undefined = definition.query ? definition.query.SELECT : definition.projection;
-  if (definition.query && !select) return undefined; // UNION and other set operations
-  if (select) {
-    const fromQuery = selectElements(select, csn, cache, visiting);
-    if (!fromQuery) return undefined;
-    merge(fromQuery);
-  }
-
-  for (const [elementName, element] of Object.entries(definition.elements ?? {})) {
-    known.names.add(elementName);
-    if (isManagedAssociation(element)) known.associations.push(elementName);
-  }
-  return known;
-}
-
-/** The elements of a `select from` or `projection on`, when the file shows all of them. */
-function selectElements(
-  select: Select,
-  csn: CSN,
-  cache: Map<string, Known | undefined>,
-  visiting: Set<string>,
-): Known | undefined {
-  const known: Known = { names: new Set(), associations: [] };
-  const columns = select.columns;
-  if (!columns || columns.includes("*")) {
-    // `projection on Books` or `select from Books { *, … }` has all elements of a local source.
-    const source = select.from?.ref?.length === 1 ? select.from.ref[0] : undefined;
-    const sourceName = typeof source === "string" ? source : source?.id;
-    if (!sourceName || select.from?.join || select.mixin) return undefined;
-    const fromSource = knownElements(sourceName, csn, cache, visiting);
-    if (!fromSource) return undefined;
-    const excluded = new Set(select.excluding ?? []);
-    fromSource.names.forEach((element) => excluded.has(element) || known.names.add(element));
-    known.associations.push(...fromSource.associations.filter((element) => !excluded.has(element)));
-  }
-  for (const column of columns ?? []) {
-    if (column === "*") continue;
-    const { as, ref, inline } = column as Column;
-    if (inline) return undefined; // `author.{ name }` adds elements named after the target's
-    const last = ref?.[ref.length - 1];
-    const columnName = as ?? (typeof last === "string" ? last : last?.id);
-    if (!columnName) return undefined;
-    known.names.add(columnName);
-    // A column that selects an association keeps its foreign keys.
-    if (ref) known.associations.push(columnName);
-  }
-  return known;
-}
-
-function isManagedAssociation(element: Element): boolean {
-  return (
-    (element.type === "cds.Association" || element.type === "cds.Composition") &&
-    typeof element.target === "string" &&
-    !element.on
-  );
 }
 
 /**
@@ -267,7 +174,7 @@ function collectPaths(value: unknown): string[] {
     if (!node || typeof node !== "object") return;
     const object = node as Record<string, unknown>;
     if (Array.isArray(object.ref) && !object.param) {
-      out.push(refToString(object.ref as (string | { id: string })[]));
+      out.push(refToString(object.ref as Ref));
     } else if (typeof object["="] === "string" && !object.xpr && !object.func) {
       out.push(object["="]);
     } else {
@@ -277,5 +184,3 @@ function collectPaths(value: unknown): string[] {
   visit(value);
   return out;
 }
-
-export default rule;

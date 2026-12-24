@@ -1,6 +1,6 @@
-import type { Rule } from "eslint";
+import { scan, type Token } from "../scanner";
 import type { CSN } from "../types/cds";
-import { docsUrl, getCsn } from "./utils";
+import { defineRule } from "./utils";
 
 /** One imported name of a `using` statement. */
 interface Import {
@@ -8,65 +8,63 @@ interface Import {
   name: string;
   /** The local name, from `as` or the last segment. */
   alias: string;
-  line: number;
-  column: number;
-  length: number;
+  start: number;
+  end: number;
 }
 
-interface Token {
-  text: string;
-  line: number;
-  column: number;
-  /** The column after the token. Tokens never span lines. */
-  endColumn: number;
-  /** Identifiers, including `![delimited]` ones. */
-  word: boolean;
+interface Using {
+  imports: Import[];
+  /** The file or package after `from`, as written with its quotes. */
+  from?: string;
 }
 
 /**
  * Reports names imported with `using` that the file never uses. They make a model look as if it
  * depends on files it doesn't need.
  */
-const rule: Rule.RuleModule = {
-  meta: {
+export default defineRule(
+  "no-unused-using",
+  {
     type: "suggestion",
     docs: {
       description: "Disallow names imported with using that the file doesn't use",
       recommended: false,
-      url: docsUrl("no-unused-using"),
     },
     messages: {
       unusedUsing: "'{{alias}}' is imported but never used. Remove it from the using statement.",
+      unusedFile:
+        "'{{alias}}' is imported but never used, and nothing else is used from {{from}}. If the model needs that file, write \"using from {{from}};\". Otherwise remove the statement.",
     },
-    schema: [],
   },
+  ({ model, sourceCode, report }) => {
+    const { usings, words } = scanUsings(sourceCode.text);
+    if (!usings.some(({ imports }) => imports.length)) return;
 
-  create(context) {
-    const csn = getCsn(context);
-    if (!csn) return {};
-
-    return {
-      Program() {
-        const imports = scanUsings(context.sourceCode.text);
-        if (!imports.length) return;
-        const { names, raw } = collectReferences(csn);
-        const used = (target: Set<string>, name: string) =>
-          [...target].some((reference) => reference === name || reference.startsWith(`${name}.`));
-        for (const item of imports) {
-          if (used(names, item.name) || used(raw, item.alias)) continue;
-          context.report({
-            loc: {
-              start: { line: item.line, column: item.column },
-              end: { line: item.line, column: item.column + item.length },
-            },
-            messageId: "unusedUsing",
-            data: { alias: item.alias },
-          });
-        }
-      },
+    const { names, raw } = collectReferences(model.csn);
+    const isReferenced = (references: Set<string>, name: string) =>
+      [...references].some((reference) => reference === name || reference.startsWith(`${name}.`));
+    const all = usings.flatMap(({ imports }) => imports);
+    const isUsed = ({ name, alias }: Import) => {
+      if (!isReferenced(names, name) && !isReferenced(raw, alias)) return false;
+      // The model only has full names, so the text tells which of several aliases is the used one
+      return all.filter((other) => other.name === name).length === 1 || words.has(alias);
     };
+
+    for (const { imports, from } of usings) {
+      // Removing the last import from a file also removes what the file defines from the model
+      const keepsFile = usings.some(
+        (other) => other.from === from && (!other.imports.length || other.imports.some(isUsed)),
+      );
+      for (const item of imports.filter((candidate) => !isUsed(candidate))) {
+        report({
+          loc: { start: sourceCode.getLocFromIndex(item.start), end: sourceCode.getLocFromIndex(item.end) },
+          messageId: from === undefined || keepsFile ? "unusedUsing" : "unusedFile",
+          data: { alias: item.alias, from: from ?? "" },
+        });
+      }
+    }
   },
-};
+);
 
 /**
  * Names the model refers to. The parser resolves imported names to their full names in types,
@@ -99,117 +97,67 @@ function collectReferences(csn: CSN): { names: Set<string>; raw: Set<string> } {
   return { names, raw };
 }
 
-/** Finds the names imported by `using` statements, like `using { a.B as C, D } from './x';`. */
-export function scanUsings(code: string): Import[] {
-  const tokens = tokenize(code);
-  const imports: Import[] = [];
+/**
+ * Finds the `using` statements, like `using { a.B as C, D } from './x';`, and the words in the rest
+ * of the file.
+ */
+export function scanUsings(code: string): { usings: Using[]; words: Set<string> } {
+  const tokens = scan(code).filter(({ type }) => type !== "LineComment" && type !== "BlockComment");
+  const usings: Using[] = [];
+  const words = new Set<string>();
   let depth = 0;
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i];
-    if (token.text === "{" || token.text === "(") depth++;
-    else if (token.text === "}" || token.text === ")") depth--;
-    if (depth !== 0 || !token.word || token.text.toLowerCase() !== "using") continue;
-    const previous = tokens[i - 1]?.text;
-    if (previous !== undefined && previous !== ";" && previous !== "}") continue;
-
-    let j = i + 1;
-    const readImport = (): boolean => {
-      const start = tokens[j];
-      if (!start?.word) return false;
-      const segments = [start.text];
-      let end = start;
-      j++;
-      while (tokens[j]?.text === "." && tokens[j + 1]) {
-        if (!tokens[j + 1].word) return false; // `using { a.* }` and other forms we don't know
-        segments.push(tokens[j + 1].text);
-        end = tokens[j + 1];
-        j += 2;
-      }
-      let alias = segments[segments.length - 1];
-      if (tokens[j]?.word && tokens[j].text.toLowerCase() === "as" && tokens[j + 1]?.word) {
-        alias = tokens[j + 1].text;
-        end = tokens[j + 1];
-        j += 2;
-      }
-      imports.push({
-        name: segments.join("."),
-        alias,
-        line: start.line,
-        column: start.column,
-        length: (end.line === start.line ? end.endColumn : start.endColumn) - start.column,
-      });
-      return true;
-    };
-
-    if (tokens[j]?.text === "{") {
-      j++;
-      while (j < tokens.length && tokens[j].text !== "}") {
-        if (!readImport()) break;
-        if (tokens[j]?.text === ",") j++;
-      }
-    } else if (!(tokens[j]?.word && tokens[j].text.toLowerCase() === "from")) {
-      readImport();
-    }
-  }
-  return imports;
-}
-
-const WORD = /[\p{L}\p{N}_$]+/uy;
-
-/** Splits CDS source into words and punctuation, skipping comments and strings. */
-function tokenize(code: string): Token[] {
-  const tokens: Token[] = [];
-  let line = 1;
-  let lineStart = 0;
   let i = 0;
-  const advanceTo = (end: number) => {
-    for (; i < end; i++) {
-      if (code[i] === "\n") {
-        line++;
-        lineStart = i + 1;
-      }
-    }
-  };
-  while (i < code.length) {
-    const c = code[i];
-    const rest = code.slice(i, i + 3);
-    if (/\s/.test(c)) {
-      advanceTo(i + 1);
-    } else if (rest.startsWith("//")) {
-      const end = code.indexOf("\n", i);
-      advanceTo(end === -1 ? code.length : end);
-    } else if (rest.startsWith("/*")) {
-      const end = code.indexOf("*/", i + 2);
-      advanceTo(end === -1 ? code.length : end + 2);
-    } else if (c === "'" || c === '"' || c === "`") {
-      const fence = rest === "```" ? "```" : c;
-      let end = i + fence.length;
-      while (end < code.length && !code.startsWith(fence, end)) {
-        if (fence === c && c !== "`" && code[end] === c && code[end + 1] === c) end++;
-        end++;
-      }
-      const column = i - lineStart;
-      tokens.push({ text: "''", line, column, endColumn: column + 1, word: false });
-      advanceTo(Math.min(end + fence.length, code.length));
-    } else if (rest.startsWith("![")) {
-      let end = i + 2;
-      while (end < code.length && !(code[end] === "]" && code[end + 1] !== "]")) end += code[end] === "]" ? 2 : 1;
-      const column = i - lineStart;
-      tokens.push({ text: code.slice(i + 2, end).replace(/]]/g, "]"), line, column, endColumn: column + end + 1 - i, word: true });
-      advanceTo(end + 1);
-    } else if (/[\p{L}_$]/u.test(c)) {
-      WORD.lastIndex = i;
-      const word = (WORD.exec(code) as RegExpExecArray)[0];
-      const column = i - lineStart;
-      tokens.push({ text: word, line, column, endColumn: column + word.length, word: true });
-      advanceTo(i + word.length);
-    } else {
-      const column = i - lineStart;
-      tokens.push({ text: c, line, column, endColumn: column + 1, word: false });
-      advanceTo(i + 1);
-    }
-  }
-  return tokens;
-}
 
-export default rule;
+  /** Compares the source text, so a delimited name like `![from]` is not taken for the keyword. */
+  const is = (token: Token | undefined, text: string) =>
+    token !== undefined && code.slice(token.start, token.end).toLowerCase() === text;
+  const readImport = (): Import | undefined => {
+    const start = tokens[i];
+    if (start?.type !== "Word") return undefined;
+    const segments = [start.value];
+    i++;
+    while (is(tokens[i], ".") && tokens[i + 1]?.type === "Word") {
+      segments.push(tokens[i + 1].value);
+      i += 2;
+    }
+    let alias = segments[segments.length - 1];
+    if (is(tokens[i], "as") && tokens[i + 1]?.type === "Word") {
+      alias = tokens[i + 1].value;
+      i += 2;
+    }
+    return { name: segments.join("."), alias, start: start.start, end: tokens[i - 1].end };
+  };
+
+  while (i < tokens.length) {
+    const token = tokens[i];
+    const previous = tokens[i - 1];
+    i++;
+    if (is(token, "{") || is(token, "(")) depth++;
+    else if (is(token, "}") || is(token, ")")) depth--;
+    const startsStatement = !previous || is(previous, ";") || is(previous, "}");
+    if (depth !== 0 || !startsStatement || !is(token, "using")) {
+      if (token.type === "Word") words.add(token.value);
+      continue;
+    }
+
+    const using: Using = { imports: [] };
+    if (is(tokens[i], "{")) {
+      i++;
+      while (i < tokens.length && !is(tokens[i], "}")) {
+        const item = readImport();
+        if (item) using.imports.push(item);
+        else i++;
+      }
+      i++;
+    } else if (!is(tokens[i], "from")) {
+      const item = readImport();
+      if (item) using.imports.push(item);
+    }
+    if (is(tokens[i], "from") && tokens[i + 1]?.type === "String") {
+      using.from = tokens[i + 1].value;
+      i += 2;
+    }
+    usings.push(using);
+  }
+  return { usings, words };
+}

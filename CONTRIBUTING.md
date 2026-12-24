@@ -26,7 +26,7 @@ Remove customer names and internal details from CDS snippets before you paste th
    ```
 
 3. Make your change and add or update the tests for it. Rule tests use ESLint's `RuleTester`
-   with CDS snippets inline, in `test/<rule>.test.js`.
+   with CDS snippets inline, in `test/<rule>.test.js`. Each snippet has to compile with CAP.
 4. Check that everything passes:
 
    ```bash

@@ -1,9 +1,9 @@
 'use strict'
-const { plugin, ruleTester, cds } = require('./helpers')
+const { testRule, cds } = require('./helpers')
 
 const error = (element, definition, extra = {}) => ({ messageId: 'missingLength', data: { element, definition }, ...extra })
 
-ruleTester().run('require-string-length', plugin.rules['require-string-length'], {
+testRule('require-string-length', {
   valid: [
     cds(`entity Books {
   key ID    : UUID;
@@ -19,6 +19,22 @@ entity Authors { key ID : UUID; name : Name; }`),
     // views and projections take the length of their source
     cds(`entity Books { key ID : UUID; title : String(100); }
 entity V as select from Books { title, cast(title as String) as t };`),
+    // virtual elements and those calculated on read have no column, and arrays share a large one
+    cds(`entity Books {
+  key ID    : UUID;
+      title : String(100);
+      virtual status : String;
+      shout : String = upper(title);
+      tags  : many String;
+      links : many { url : String; };
+}
+type Tags : many String;`),
+    // without a table there are no columns
+    cds(`@cds.persistence.skip
+entity Remote { key ID : UUID; name : String; items : Composition of many { key pos : Integer; text : String; }; }
+extend Remote with { note : String; }
+entity Existing { key ID : UUID; name : String; }
+annotate Existing with @cds.persistence.exists;`),
     // events are not stored either
     cds(`event Changed { note : String; }`)
   ],
@@ -36,14 +52,21 @@ aspect Named { name : localized String; }`, {
     cds(`entity Books {
   key ID     : String;
       tags   : many String;
+      shout  : String = upper(ID) stored;
       price  : { currency : String; amount : Decimal; };
       notes  : Composition of many { key n : Integer; text : String; };
 }`, {
-      errors: [error('ID', 'Books'), error('tags', 'Books'), error('price.currency', 'Books'), error('notes.text', 'Books')]
+      errors: [error('ID', 'Books'), error('shout', 'Books'), error('price.currency', 'Books'), error('notes.text', 'Books')]
     }),
-    cds(`type Tags : many String;
+    cds(`using { my.Books } from './books';
 extend Books with { note : String; }`, {
-      errors: [error('Tags', 'Tags'), error('note', 'Books', { line: 2 })]
+      files: { 'books.cds': 'namespace my; entity Books { key ID : UUID; }' },
+      errors: [error('note', 'my.Books', { line: 2 })]
+    }),
+    // with 'if-unused' there is a table when something uses the entity
+    cds(`@cds.persistence.skip: 'if-unused'
+entity Codes { key code : String; }`, {
+      errors: [error('code', 'Codes')]
     })
   ]
 })
