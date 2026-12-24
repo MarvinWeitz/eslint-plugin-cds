@@ -60,11 +60,18 @@ describe('agent skill', () => {
     assert.ok(pkg.files.includes('docs/'))
   })
 
-  it('lists the repository as a Claude Code plugin in its marketplace', () => {
-    const marketplace = readJson('.claude-plugin/marketplace.json')
-    const manifest = readJson('.claude-plugin/plugin.json')
-    assert.deepEqual(marketplace.plugins.map((p) => [p.name, p.source]), [[manifest.name, './']])
-    assert.equal(manifest.license, pkg.license)
+  it('has plugin manifests that match the package, so the cbs Agentic Marketplace can list it', () => {
+    for (const file of ['plugin.json', '.claude-plugin/plugin.json']) {
+      const manifest = readJson(file)
+      assert.equal(manifest.name, 'eslint-plugin-cds', file)
+      assert.equal(manifest.version, pkg.version, `${file}: raise "version" with package.json`)
+      assert.equal(manifest.license, pkg.license, file)
+    }
+    assert.match(readJson('plugin.json').$schema, /^https:\/\/agent-plugins\.org\/schemas\/1\.\d+\.\d+\/plugin\.schema\.json$/)
+  })
+
+  it('has no marketplace of its own, which would replace the cbs catalog of the same name', () => {
+    assert.ok(!fs.existsSync(path.join(root, '.claude-plugin', 'marketplace.json')))
   })
 })
 

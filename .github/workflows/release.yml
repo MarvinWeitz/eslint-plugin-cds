@@ -1,5 +1,5 @@
 name: Release
-# Stages a tested commit on npm and creates a GitHub release with the version's CHANGELOG.md
+# Stages a tested commit on npm and drafts a GitHub release with the version's CHANGELOG.md
 # entry. Started by hand from the Actions tab; nothing runs until a maintainer approves the "npm"
 # environment.
 #
@@ -7,7 +7,8 @@ name: Release
 # @cbs-consulting/eslint-plugin-cds -> Settings -> Trusted publishing: cbs-consulting/eslint-plugin-cds, workflow release.yml,
 # environment npm), so no npm token is stored here. The trusted publisher only allows staged
 # publishing, so the version goes live after a maintainer approves it with 2FA, on npmjs.com
-# (Staged Packages) or with `npm stage approve <stage-id>`.
+# (Staged Packages) or with `npm stage approve <stage-id>`. Publish the draft release after that; it
+# creates the tag. If the version is rejected, delete the draft.
 on:
   workflow_dispatch:
     inputs:
@@ -72,11 +73,11 @@ jobs:
       - run: npm install -g npm@11.21.2 --no-audit --no-fund
       - run: npm ci --no-audit --no-fund
       - run: npm stage publish --provenance --access public
-      - name: Create the GitHub release
+      - name: Draft the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.check.outputs.version }}
           SHA: ${{ needs.check.outputs.sha }}
         run: |
           awk -v v="$VERSION" '$0 ~ "^## "v" " {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
-          gh release create "v$VERSION" --target "$SHA" --title "eslint-plugin-cds $VERSION" --notes-file notes.md
+          gh release create "v$VERSION" --draft --target "$SHA" --title "eslint-plugin-cds $VERSION" --notes-file notes.md

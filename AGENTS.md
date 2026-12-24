@@ -24,7 +24,7 @@ without resolving imports and hands the parsed CSN to the rules as parser servic
 | `src/types/cds.ts` | The parts of the parsed CSN the rules read. |
 | `docs/rules/*.md` | One page per rule, linked from the README and from `meta.docs.url`. |
 | `skills/cds-lint/SKILL.md` | Agent skill for users: sets up the plugin and lints `.cds` files; shipped in the package. |
-| `.claude-plugin/` | Makes the repository a Claude Code plugin marketplace that installs the skill. |
+| `plugin.json`, `.claude-plugin/plugin.json` | Agent plugin manifests, so the cbs Agentic Marketplace can list the skill. Their `version` follows `package.json`. |
 | `test/` | `node:test` suite on the built `lib/`; rule tests use ESLint's `RuleTester`. |
 
 ## Commands
