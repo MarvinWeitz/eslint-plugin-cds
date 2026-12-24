@@ -1,19 +1,27 @@
 name: Release
-# Stages a tested commit on npm and drafts a GitHub release with the version's CHANGELOG.md
-# entry. Started by hand from the Actions tab; nothing runs until a maintainer approves the "npm"
-# environment.
+# Stages a tested commit of main on npm, waits until it is live, and then creates the GitHub release
+# with the version's CHANGELOG.md entry. Started by hand from the Actions tab; nothing is staged
+# until a maintainer approves the "npm" environment.
 #
 # npm accepts the upload because this workflow is the package's trusted publisher (npmjs.com ->
 # @cbs-consulting/eslint-plugin-cds -> Settings -> Trusted publishing: cbs-consulting/eslint-plugin-cds, workflow release.yml,
 # environment npm), so no npm token is stored here. The trusted publisher only allows staged
 # publishing, so the version goes live after a maintainer approves it with 2FA, on npmjs.com
-# (Staged Packages) or with `npm stage approve <stage-id>`. Publish the draft release after that; it
-# creates the tag. If the version is rejected, delete the draft.
+# (Staged Packages) or with `npm stage approve <stage-id>`.
+#
+# The "release" job waits half an hour for that approval. If it comes later, open this run and choose
+# "Re-run failed jobs": only that job runs again. So a release never names a version npm doesn't have.
+#
+# Only a commit with a passed "Tested on macOS" check is released. Pull requests and the merge queue
+# skip macOS; CI tests it on the push to main and in runs started by hand.
+#
+# In the settings of the "npm" environment, allow deployments from main only. The check below can't
+# stop someone who starts a changed copy of this workflow from another branch.
 on:
   workflow_dispatch:
     inputs:
       ref:
-        description: Branch, tag or commit to release
+        description: Branch, tag or commit to release. It must be on main, except in a dry run
         default: main
       dry_run:
         description: Only run the checks and the build, publish nothing
@@ -21,9 +29,14 @@ on:
         default: false
 permissions:
   contents: read
+concurrency:
+  group: release
 jobs:
   check:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: read # the "Tested on macOS" result of the commit
     outputs:
       sha: ${{ steps.check.outputs.sha }}
       version: ${{ steps.check.outputs.version }}
@@ -31,6 +44,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.ref }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -38,11 +52,26 @@ jobs:
       - run: npm ci --no-audit --no-fund && npm test && npm pack --dry-run
       - name: Check that this commit may be released
         id: check
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           SHA=$(git rev-parse HEAD)
           VERSION=$(node -p 'require("./package.json").version')
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if [ "$DRY_RUN" != "true" ] && ! git merge-base --is-ancestor "$SHA" origin/main; then
+            echo "::error::$SHA is not on main. Merge it first."
+            exit 1
+          fi
+          # Each CI run on the commit (the push, runs started by hand) reports its newest attempt. One
+          # passed run is enough; skipped, cancelled or still running doesn't count.
+          MACOS=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/check-runs?check_name=Tested%20on%20macOS&filter=latest&per_page=100" \
+            --jq '.check_runs[] | select(.app.slug == "github-actions") | .conclusion // .status')
+          if ! grep -qx success <<< "$MACOS"; then
+            MESSAGE="$SHA has not passed on macOS (Tested on macOS: $(tr '\n' ' ' <<< "${MACOS:-never ran}")). Wait for the retries, re-run the failed jobs of CI on main, or run CI by hand on main (Actions tab, Run workflow)."
+            if [ "$DRY_RUN" = "true" ]; then echo "::warning::$MESSAGE"; else echo "::error::$MESSAGE"; exit 1; fi
+          fi
           if ! grep -Eq "^## $VERSION - [0-9]{4}-[0-9]{2}-[0-9]{2}$" CHANGELOG.md; then
             echo "::error::CHANGELOG.md has no entry '## $VERSION - YYYY-MM-DD'. Rename 'Unreleased' to it before releasing."
             exit 1
@@ -58,7 +87,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: npm
     permissions:
-      contents: write
+      contents: read
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -69,15 +98,37 @@ jobs:
         with:
           node-version: "22"
           registry-url: https://registry.npmjs.org
-      # Staged publishing needs npm 11.15.0 or later; Node 22 ships npm 10.
-      - run: npm install -g npm@11.21.2 --no-audit --no-fund
-      - run: npm ci --no-audit --no-fund
-      - run: npm stage publish --provenance --access public
-      - name: Draft the GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.check.outputs.version }}
-          SHA: ${{ needs.check.outputs.sha }}
+      # Staged publishing needs npm 11.15.0 or later; Node 22 ships npm 10. No package runs an install
+      # script in this job; the build only runs the TypeScript compiler.
+      - run: npm install -g npm@11.21.2 --ignore-scripts --no-audit --no-fund
+      - run: npm ci --ignore-scripts --no-audit --no-fund && npm run build
+      - run: npm stage publish --ignore-scripts --provenance --access public
+
+  release:
+    needs: [check, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.check.outputs.version }}
+      SHA: ${{ needs.check.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+          persist-credentials: false
+      - name: Wait until the version is live on npm
         run: |
+          echo "::notice::Approve @cbs-consulting/eslint-plugin-cds $VERSION on npmjs.com (Staged Packages)."
+          for _ in $(seq 60); do
+            if npm view "@cbs-consulting/eslint-plugin-cds@$VERSION" version --prefer-online 2>/dev/null | grep -qx "$VERSION"; then exit 0; fi
+            sleep 30
+          done
+          echo "::error::$VERSION is not live on npm yet. Approve it on npmjs.com, then choose 'Re-run failed jobs' here."
+          exit 1
+      - name: Create the GitHub release
+        run: |
+          if gh release view "v$VERSION" >/dev/null 2>&1; then echo "v$VERSION exists already."; exit 0; fi
           awk -v v="$VERSION" '$0 ~ "^## "v" " {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
-          gh release create "v$VERSION" --draft --target "$SHA" --title "eslint-plugin-cds $VERSION" --notes-file notes.md
+          gh release create "v$VERSION" --target "$SHA" --title "eslint-plugin-cds $VERSION" --notes-file notes.md
