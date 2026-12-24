@@ -1,76 +1,82 @@
-import type { Rule } from "eslint";
-import type { Definition, Element, Expression, Extension, Location } from "../types/cds";
-import { docsUrl, getCsn, refToString, toLoc } from "./utils";
+import type { Model } from "../model";
+import type { Element, Expression } from "../types/cds";
+import { defineRule, refToString, toLoc } from "./utils";
 
 /**
  * Every element in an `@assert.unique` constraint must be `not null` or a key. Databases treat
  * NULL values as distinct, so a nullable element lets duplicates through the constraint.
  */
-const rule: Rule.RuleModule = {
-  meta: {
+export default defineRule(
+  "assert-unique-not-null",
+  {
     type: "problem",
     docs: {
       description: "Require elements used in @assert.unique constraints to be not null",
       recommended: true,
-      url: docsUrl("assert-unique-not-null"),
     },
     messages: {
       nullableUniqueElement:
         "Element '{{element}}' is used in {{annotation}} of '{{entity}}' but can be null. Declare it 'not null' or remove it from the constraint.",
     },
-    schema: [],
   },
+  ({ model, report }) => {
+    /** The elements reported for each annotation, as several entities can include the same aspect. */
+    const reported = new Map<Element, Set<string>>();
 
-  create(context) {
-    const csn = getCsn(context);
-    if (!csn) return {};
+    for (const [entity, definition] of Object.entries(model.definitions)) {
+      // A view has no table, so CAP creates no constraint for it
+      if (definition.kind !== "entity" || definition.query || definition.projection) continue;
+      const elements = model.elementsOf(entity)?.elements;
 
-    return {
-      Program() {
-        const entities = csn.definitions ?? {};
-        const check = (
-          entityName: string,
-          carrier: Definition | Extension,
-          entity: Definition,
-          fallback: Location | undefined,
-        ) => {
-          for (const [annotation, value] of Object.entries(carrier)) {
-            if (annotation !== "@assert.unique" && !annotation.startsWith("@assert.unique.")) continue;
-            for (const reference of collectReferences(value)) {
-              // The first path segment is the element of this entity. For `author.ID` the
-              // foreign key column `author_ID` is as nullable as the association `author`.
-              const elementName = refToString(reference.ref).split(".")[0];
-              const element: Element | undefined = entity.elements?.[elementName];
-              // Elements from includes (cuid, managed, …) or other files can't be checked here.
-              if (!element || element.key || element.notNull) continue;
-              context.report({
-                loc: toLoc(reference.$location ?? element.$location ?? fallback, elementName.length),
-                messageId: "nullableUniqueElement",
-                data: { element: elementName, annotation, entity: entityName },
-              });
-            }
+      for (const [annotation, value] of constraintsOf(entity, model)) {
+        for (const reference of collectReferences(value)) {
+          const [name, ...rest] = refToString(reference.ref).split(".");
+          for (const { element, path } of nullableParts(elements?.get(name), name, rest, model)) {
+            // Without a location, the element comes from another file
+            if (!element.$location || reported.get(element)?.has(annotation)) continue;
+            reported.set(element, (reported.get(element) ?? new Set()).add(annotation));
+            report({
+              loc: toLoc(element.$location, path.split(".").pop()?.length),
+              messageId: "nullableUniqueElement",
+              data: { element: path, annotation, entity },
+            });
           }
-        };
-
-        for (const [name, definition] of Object.entries(entities)) {
-          if (definition.kind === "entity") check(name, definition, definition, definition.$location);
         }
-        // `annotate Books with @assert.unique…` in the same file as the entity.
-        for (const extension of csn.extensions ?? []) {
-          const target = extension.annotate && resolveTarget(extension.annotate, entities);
-          if (target) check(target.name, extension, target.definition, extension.$location);
-        }
-      },
-    };
+      }
+    }
   },
-};
+);
 
-function resolveTarget(name: string, definitions: Record<string, Definition>) {
-  const matches = Object.keys(definitions).filter(
-    (candidate) => candidate === name || candidate.endsWith(`.${name}`),
-  );
-  if (matches.length !== 1 || definitions[matches[0]].kind !== "entity") return undefined;
-  return { name: matches[0], definition: definitions[matches[0]] };
+/** The `@assert.unique` annotations of an entity: its own, and those of its aspects it doesn't replace. */
+function constraintsOf(entity: string, model: Model): [string, unknown][] {
+  const inherited = [...model.includesOf(entity)].flatMap((aspect) => model.statementsOf(aspect));
+  const statements = [...inherited, ...model.statementsOf(entity)];
+  const annotations = new Map(statements.flatMap((statement) => Object.entries(statement)));
+  return [...annotations].filter(([key]) => key === "@assert.unique" || key.startsWith("@assert.unique."));
+}
+
+/**
+ * The parts of an element that can be null and end up in the constraint. A structure is as many
+ * columns as it has elements, and `not null` on the structure doesn't apply to them.
+ */
+function nullableParts(
+  element: Element | undefined,
+  path: string,
+  rest: string[],
+  model: Model,
+  parents: Element[] = [],
+): { element: Element; path: string }[] {
+  if (!element || element.key || parents.includes(element)) return [];
+  const type = model.typeOf(element);
+  if (type?.elements) {
+    const names = rest.length ? [rest[0]] : Object.keys(type.elements);
+    return names.flatMap((name) =>
+      nullableParts(type.elements?.[name], `${path}.${name}`, rest.slice(1), model, [...parents, element]),
+    );
+  }
+  // A type from another file can be `not null`
+  const canBeNull = type ? !type.notNull : element.notNull === false;
+  return canBeNull ? [{ element, path }] : [];
 }
 
 /** Collects the element references of an annotation value like `[code, locale]` or `[{"=": "code"}]`. */
@@ -82,7 +88,7 @@ function collectReferences(value: unknown): Expression[] {
     } else if (node && typeof node === "object") {
       const object = node as Record<string, unknown> & Expression;
       if (typeof object["="] === "string") {
-        out.push({ ref: (object["="] as string).split("."), $location: object.$location });
+        out.push({ ref: object["="].split(".") });
       } else if (Array.isArray(object.ref)) {
         out.push(object);
       } else {
@@ -93,5 +99,3 @@ function collectReferences(value: unknown): Expression[] {
   visit(value);
   return out;
 }
-
-export default rule;
