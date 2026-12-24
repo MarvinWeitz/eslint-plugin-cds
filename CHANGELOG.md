@@ -4,7 +4,7 @@ What changed in each release of eslint-plugin-cds, newest first. Add your change
 "Unreleased" in the same pull request. To release, raise the version and rename "Unreleased" to
 that version and the date.
 
-## Unreleased
+## 0.1.0 - 2026-12-24
 
 - An agent skill sets up the plugin in CAP projects and has coding agents lint the `.cds` files
   they change. Install it from the cbs Agentic Marketplace with
